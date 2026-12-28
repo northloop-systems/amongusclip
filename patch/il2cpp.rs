@@ -61,6 +61,13 @@ pub unsafe fn static_field<T: Default>(class: Handle, name: &CStr) -> Option<T> 
     api!(c"il2cpp_field_static_get_value", unsafe extern "C" fn(Handle, Handle))(field, ptr::from_mut(&mut value).cast());
     Some(value)
 }
+/// Change a static field that holds a number.
+pub unsafe fn set_static<T>(class: Handle, name: &CStr, mut value: T) -> Option<()> {
+    let field = api!(c"il2cpp_class_get_field_from_name", Member)(class, name.as_ptr());
+    if field.is_null() { return None; }
+    api!(c"il2cpp_field_static_set_value", unsafe extern "C" fn(Handle, Handle))(field, ptr::from_mut(&mut value).cast());
+    Some(())
+}
 /// A Unity object behind a reference. Destroyed or unset ones keep a managed
 /// shell whose native pointer, right after the object header, is null.
 pub unsafe fn alive(object: Handle) -> Option<Handle> {
@@ -101,6 +108,14 @@ pub unsafe fn release(handle: u32) -> Option<()> { api!(c"il2cpp_gchandle_free",
 pub unsafe fn kept(handle: u32) -> Option<Handle> {
     if handle == 0 { return None; }
     alive(api!(c"il2cpp_gchandle_get_target", unsafe extern "C" fn(u32) -> Handle)(handle))
+}
+/// A new C# string.
+pub unsafe fn string(text: &CStr) -> Option<Handle> { Some(api!(c"il2cpp_string_new", unsafe extern "C" fn(*const c_char) -> Handle)(text.as_ptr())) }
+/// The first component of a class on the object of another one, or below it.
+pub unsafe fn component(on: Handle, class: Handle) -> Option<Handle> {
+    let first = core::cell::Cell::new(None);
+    each_in(on, class, |found| { if first.get().is_none() { first.set(Some(found)); } Some(()) })?;
+    first.get()
 }
 /// Do something with every component of a class below another one, hidden ones too.
 pub unsafe fn each_in(component: Handle, class: Handle, go: impl Fn(Handle) -> Option<()>) -> Option<()> {

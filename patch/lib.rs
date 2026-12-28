@@ -11,7 +11,7 @@ mod memory;
 mod scale;
 
 use core::{ffi::{c_char, c_void, CStr}, ptr};
-use il2cpp::{alive, call, call_with, class, class_of, enabled, export, field, find, invoke, is, position, static_field, unbox};
+use il2cpp::{alive, call, call_with, class, class_of, enabled, export, field, find, invoke, is, keep, kept, position, release, set_static, static_field, unbox};
 
 type Handle = *mut c_void;
 
@@ -58,6 +58,8 @@ pub unsafe extern "C" fn ddb_patch_frame() {
     if FRAME % 10 == 0 { let _ = scale::view(); let _ = scale::apply(false); }
     if FRAME % 30 != 0 { return; }
     if !SELECTED { SELECTED = select().is_some(); }
+    let _ = listen();
+    let _ = scale::menu();
     if !STAMPED { STAMPED = stamp().is_some(); }
 }
 
@@ -194,6 +196,27 @@ unsafe fn select() -> Option<()> {
     let mode = field(input, c"inputMode")?.cast::<i32>();
     if (0..KEYBOARD).contains(&*mode) { *mode = KEYBOARD; }
     log(c"desktop controls selected");
+    Some(())
+}
+/// Each change between mouse and keyboard makes the game believe for a moment
+/// that a gamepad is in use, and its menus ignore the keys of that moment: the
+/// first Escape after moving the mouse did nothing. Without that notice the
+/// game still finds out by itself what is in use, gamepads too.
+unsafe fn listen() -> Option<()> {
+    /// The object that gets the notices, once done. The game may replace it.
+    static mut DONE: u32 = 0;
+    const KEYBOARD: i32 = 1; // ActiveInputManager.InputType, for the mouse too
+    if kept(DONE).is_some() { return None; }
+    let kind = class(c"", c"ActiveInputManager")?;
+    let input = find(kind, |m| enabled(m))?;
+    let menus = alive(static_field::<usize>(class(c"", c"ControllerManager")?, c"Instance")? as Handle)?;
+    let devices = *field(*field(menus, c"player")?.cast::<Handle>(), c"controllers")?.cast::<Handle>();
+    call(class_of(devices)?, devices, c"ClearLastActiveControllerChangedDelegates")?;
+    // It starts out expecting touch.
+    set_static(kind, c"currentControlType", KEYBOARD)?;
+    if DONE != 0 { release(DONE); }
+    DONE = keep(input)?;
+    log(c"listening to the keyboard");
     Some(())
 }
 /// Play without an account. Without internet the game would still try to sign in

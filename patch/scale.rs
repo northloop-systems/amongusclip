@@ -206,6 +206,33 @@ unsafe fn frame(hud: Handle, eye: Handle, [intro, meeting]: [Option<Handle>; 2],
     Some(())
 }
 
+/// In a window narrower than any phone, the black screen in the main menu
+/// sticks out from behind its frame. Move it back. Call between frames.
+pub unsafe fn menu() -> Option<()> {
+    static mut MENU: Only = Only::new(c"MainMenuManager");
+    static mut PLACE: Chosen = Chosen::new();
+    static mut MOVED: bool = false;
+    /// How far the visible frame reaches into its picture.
+    const BORDER: f32 = 0.2;
+    let screen = unity(c"Screen")?;
+    let side = |name: &CStr| Some(*unbox(invoke(screen, name)?)?.cast::<i32>());
+    let narrow = side(c"get_width")? * 4 < side(c"get_height")? * 5;
+    if !narrow && !MOVED || HUD.get().is_some() { return None; }
+    let menu = get(MENU.get()?, c"get_transform")?;
+    let part = |path: &CStr| alive(call_with(class_of(menu)?, menu, c"Find", &[string(path)?])?);
+    let frame = part(c"MainUI/AspectScaler/RightPanel")?;
+    let black = part(c"MainUI/AspectScaler/RightPanel/MaskedBlackScreen")?;
+    let [now, y, z] = read::<[f32; 3]>(black, c"get_localPosition")?;
+    let unit = read::<[f32; 3]>(frame, c"get_lossyScale")?[0];
+    // Bounds are the centre, then half the size.
+    let left = |place: Handle| { let [x, _, _, half, ..] = read::<[f32; 6]>(component(place, unity(c"SpriteRenderer")?)?, c"get_bounds")?; Some(x - half) };
+    let over = left(frame)? + BORDER - left(black)?;
+    let x = PLACE.change(now, |game| if narrow { game.max(now + over / unit) } else { game });
+    MOVED = narrow;
+    if x != now { set(black, c"set_localPosition", [x, y, z])?; }
+    Some(())
+}
+
 /// Bring the whole interface to the chosen size. The game adds parts all the
 /// time, so this runs often. Call between frames.
 pub unsafe fn apply(mut resized: bool) -> Option<()> {
