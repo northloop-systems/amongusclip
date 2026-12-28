@@ -10,8 +10,7 @@ Download `install.sh` and run `sh install.sh`. **Among Us** then appears in the 
 
 - The game fills the window at any size and shape. A wide window shows more of the map to the sides.
 - Ctrl and `-`, `+` or `0` in a lobby or match change the size of the interface; it is remembered.
-- With Shift too, they change how much of the map shows. Online that works only once you are dead,
-  because it would be an advantage over other players.
+- With Shift too, they change how much of the map shows. What is dark stays dark.
 - `amongusclip --help` lists the options, such as `--practice` for an offline match.
 - New versions of Among Us, DroidBridge and this program are installed when you start it.
 - `sh install.sh --uninstall` removes everything except your saves.

@@ -1,6 +1,5 @@
 //! The size of the interface in the lobby and in a match: Ctrl and minus, plus
-//! or zero. With Shift too, how much of the map shows, but only where that is
-//! no advantage over other players: in practice, and once dead.
+//! or zero. With Shift too, how much of the map shows.
 use crate::{il2cpp::*, Handle};
 use core::{arch::asm, ffi::CStr, ptr};
 
@@ -91,23 +90,13 @@ static mut HUD: Only = Only::new(c"HudManager");
 static mut STAMPER: Only = Only::new(c"ModManager");
 unsafe fn shown(name: &CStr) -> Option<Handle> { alive(static_field::<usize>(class(c"", name)?, c"Instance")? as Handle) }
 
-/// Whether seeing more of the map takes nothing from other players.
-unsafe fn may_look() -> Option<bool> {
-    const PRACTICE: i32 = 2; // NetworkModes.FreePlay
-    static mut CLIENT: Only = Only::new(c"AmongUsClient");
-    shown(c"ShipStatus")?;
-    if *field(CLIENT.get()?, c"NetworkMode")?.cast::<i32>() == PRACTICE { return Some(true); }
-    let me = alive(static_field::<usize>(class(c"", c"PlayerControl")?, c"LocalPlayer")? as Handle)?;
-    let data = alive(call(class_of(me)?, me, c"get_Data")?)?;
-    Some(*field(data, c"<IsDead>k__BackingField").or(field(data, c"IsDead"))? != 0)
-}
 /// Show the chosen part of the map. Everything on the screen hangs on the main
 /// camera, so it grows with what the camera sees, and looks the same.
 /// Call between frames.
 pub unsafe fn view() -> Option<()> {
     /// What the last change was made to.
     static mut AT: i32 = 100;
-    let to = if VIEW != 100 && may_look() == Some(true) { VIEW } else { 100 };
+    let to = VIEW;
     if to == 100 && AT == 100 { return None; }
     let hud = HUD.get()?;
     let follower = alive(*field(hud, c"PlayerCam")?.cast::<Handle>())?;
