@@ -11,3 +11,28 @@ Download `install.sh` and run `sh install.sh`. **Among Us** then appears in the 
 - `amongusclip --help` lists the options, such as `--practice` for an offline match.
 - New versions of Among Us, DroidBridge and this program are installed when you start it.
 - `sh install.sh --uninstall` removes everything except your saves.
+- Without internet you can still play locally and practise.
+- In the game: T opens the chat, Escape closes it, WASD also works in vents.
+
+## How it works
+
+[DroidBridge](https://github.com/northloop-systems/droidbridge) runs Android apps and knows nothing about Among Us. Everything for the game is here:
+
+| Place | Contents |
+| --- | --- |
+| `patch` | changes to the running game: keyboard controls, chat keys, the mod stamp, practice and offline start |
+| `src/bridge.rs` | how DroidBridge is started for the game: its signer, servers and patch |
+| `src/google.rs` | the optional, unofficial Google sign-in |
+| `src/game.rs`, `src/runtime.rs`, `src/update.rs` | downloads and updates of the game, DroidBridge and this program |
+
+The game's files are never changed. If an update does not start, the version before it is used.
+Your saves are in `~/.local/share/amongusclip`; if the game stops, `last-crash.log` there says why.
+
+## Build
+
+    rustup target add aarch64-linux-android
+    cargo build --release
+
+`release.sh` publishes the version in `Cargo.toml`. It needs the release key in
+`~/.config/amongusclip/release.pem`. Installed copies accept updates signed with
+that key only, so keep a backup of it.

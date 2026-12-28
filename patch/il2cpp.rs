@@ -1,0 +1,86 @@
+//! The game's C# side, through il2cpp's own exports: classes, fields and
+//! methods are found by name. Everything returns None if the game has changed.
+use crate::{find_symbol, Handle};
+use core::{ffi::{c_char, CStr}, mem::transmute, ptr};
+
+type Get = unsafe extern "C" fn(Handle) -> Handle;
+type Member = unsafe extern "C" fn(Handle, *const c_char) -> Handle;
+type Invoke = unsafe extern "C" fn(Handle, Handle, *const Handle, *mut Handle) -> Handle;
+pub unsafe fn export(name: &CStr) -> Handle { find_symbol(c"libil2cpp.so", name) }
+macro_rules! api { ($name:expr, $type:ty) => {{
+    let f = export($name);
+    if f.is_null() { return None; }
+    transmute::<Handle, $type>(f)
+}}; }
+
+/// Address of a named instance field.
+pub unsafe fn field(object: Handle, name: &CStr) -> Option<*mut u8> {
+    if object.is_null() { return None; }
+    let field = api!(c"il2cpp_class_get_field_from_name", Member)(api!(c"il2cpp_object_get_class", Get)(object), name.as_ptr());
+    if field.is_null() { return None; }
+    Some(object.cast::<u8>().add(api!(c"il2cpp_field_get_offset", unsafe extern "C" fn(Handle) -> usize)(field)))
+}
+/// A class of the game's own code.
+pub unsafe fn class(namespace: &CStr, name: &CStr) -> Option<Handle> { class_in(c"Assembly-CSharp.dll", namespace, name) }
+pub unsafe fn class_in(assembly: &CStr, namespace: &CStr, name: &CStr) -> Option<Handle> {
+    let mut count = 0usize;
+    let assemblies = api!(c"il2cpp_domain_get_assemblies", unsafe extern "C" fn(Handle, *mut usize) -> *const Handle)(
+        api!(c"il2cpp_domain_get", unsafe extern "C" fn() -> Handle)(), &mut count);
+    (0..count).find_map(|i| {
+        let image = api!(c"il2cpp_assembly_get_image", Get)(*assemblies.add(i));
+        let file = api!(c"il2cpp_image_get_name", unsafe extern "C" fn(Handle) -> *const c_char)(image);
+        if CStr::from_ptr(file) != assembly { return None; }
+        let class = api!(c"il2cpp_class_from_name", unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> Handle)(
+            image, namespace.as_ptr(), name.as_ptr());
+        (!class.is_null()).then_some(class)
+    })
+}
+/// Call a method with reference arguments; `object` is null for a static one.
+/// Returns its result, or None if it is missing or threw.
+pub unsafe fn call_with(class: Handle, object: Handle, name: &CStr, args: &[Handle]) -> Option<Handle> {
+    let method = api!(c"il2cpp_class_get_method_from_name", unsafe extern "C" fn(Handle, *const c_char, i32) -> Handle)(class, name.as_ptr(), args.len() as i32);
+    if method.is_null() { return None; }
+    let mut error = ptr::null_mut();
+    let result = api!(c"il2cpp_runtime_invoke", Invoke)(method, object, args.as_ptr(), &mut error);
+    error.is_null().then_some(result)
+}
+pub unsafe fn call(class: Handle, object: Handle, name: &CStr) -> Option<Handle> { call_with(class, object, name, &[]) }
+pub unsafe fn invoke(class: Handle, name: &CStr) -> Option<Handle> { call(class, ptr::null_mut(), name).filter(|r| !r.is_null()) }
+/// A static field that holds a reference or a number.
+pub unsafe fn static_field<T: Default>(class: Handle, name: &CStr) -> Option<T> {
+    let field = api!(c"il2cpp_class_get_field_from_name", Member)(class, name.as_ptr());
+    if field.is_null() { return None; }
+    let mut value = T::default();
+    api!(c"il2cpp_field_static_get_value", unsafe extern "C" fn(Handle, Handle))(field, ptr::from_mut(&mut value).cast());
+    Some(value)
+}
+/// A Unity object behind a reference. Destroyed or unset ones keep a managed
+/// shell whose native pointer, right after the object header, is null.
+pub unsafe fn alive(object: Handle) -> Option<Handle> {
+    (!object.is_null() && !(*object.cast::<Handle>().add(2)).is_null()).then_some(object)
+}
+pub unsafe fn position(component: Handle) -> Option<[f32; 2]> {
+    let class = api!(c"il2cpp_object_get_class", Get);
+    let transform = alive(call(class(component), component, c"get_transform")?)?;
+    let boxed = call(class(transform), transform, c"get_position")?;
+    if boxed.is_null() { return None; }
+    Some(*api!(c"il2cpp_object_unbox", Get)(boxed).cast::<[f32; 2]>())
+}
+/// Ask an object a yes or no question.
+pub unsafe fn is(object: Handle, name: &CStr) -> Option<bool> {
+    let class = api!(c"il2cpp_object_get_class", Get)(object);
+    let boxed = call(class, object, name).filter(|r| !r.is_null())?;
+    Some(*api!(c"il2cpp_object_unbox", Get)(boxed).cast::<u8>() != 0)
+}
+/// Whether Unity runs a component; a disabled button ignores clicks.
+pub unsafe fn enabled(component: Handle) -> Option<bool> { is(component, c"get_isActiveAndEnabled") }
+/// The first live Unity object of a class that passes the test.
+pub unsafe fn find(class: Handle, test: impl Fn(Handle) -> Option<bool>) -> Option<Handle> {
+    let kind = api!(c"il2cpp_type_get_object", Get)(api!(c"il2cpp_class_get_type", Get)(class));
+    let resources = class_in(c"UnityEngine.CoreModule.dll", c"UnityEngine", c"Resources")?;
+    let all = call_with(resources, ptr::null_mut(), c"FindObjectsOfTypeAll", &[kind])?;
+    if all.is_null() { return None; }
+    (0..*all.cast::<usize>().add(3)).find_map(|i| alive(*all.cast::<Handle>().add(4 + i)).filter(|o| test(*o) == Some(true)))
+}
+pub unsafe fn class_of(object: Handle) -> Option<Handle> { Some(api!(c"il2cpp_object_get_class", Get)(object)) }
+pub unsafe fn unbox(object: Handle) -> Option<Handle> { Some(api!(c"il2cpp_object_unbox", Get)(object)) }
