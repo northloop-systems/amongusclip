@@ -1,5 +1,5 @@
-//! AmongUsClip's changes to Among Us: PC keyboard controls, chat keys, the mod
-//! stamp and the practice start. DroidBridge loads this into the running game;
+//! AmongUsClip's changes to Among Us: PC keyboard controls, chat keys, the
+//! interface's size, the mod stamp and the practice start. DroidBridge loads this into the running game;
 //! the game's files stay as Innersloth signed them. The interface is described
 //! in DroidBridge's docs/patches.md. All calls come from Unity's main thread,
 //! between frames.
@@ -8,6 +8,7 @@
 #![allow(clippy::missing_safety_doc)]
 mod il2cpp;
 mod memory;
+mod scale;
 
 use core::{ffi::{c_char, c_void, CStr}, ptr};
 use il2cpp::{alive, call, call_with, class, class_of, enabled, export, field, find, invoke, is, position, static_field, unbox};
@@ -53,6 +54,8 @@ pub unsafe extern "C" fn ddb_patch_frame() {
     if OFFLINE && offline().is_some() { OFFLINE = false; log(c"playing offline"); }
     if PRACTICE && practice().is_some() { PRACTICE = false; }
     if OPENING > 0 { let _ = focus_chat(); }
+    if let Some(size) = WINDOW { if resize(size).is_some() { WINDOW = None; } }
+    if FRAME % 10 == 0 { let _ = scale::view(); let _ = scale::apply(false); }
     if FRAME % 30 != 0 { return; }
     if !SELECTED { SELECTED = select().is_some(); }
     if !STAMPED { STAMPED = stamp().is_some(); }
@@ -60,9 +63,10 @@ pub unsafe extern "C" fn ddb_patch_frame() {
 
 /// Returns 1 if the game should not see the key.
 #[no_mangle]
-pub unsafe extern "C" fn ddb_patch_key(code: i32, _meta: i32, typing: i32) -> i32 {
+pub unsafe extern "C" fn ddb_patch_key(code: i32, meta: i32, typing: i32) -> i32 {
     const T: i32 = 48;
     const ESCAPE: i32 = 111;
+    if scale::key(code, meta) { return 1; }
     match code {
         // Escape closes the chat at once, even from its text box.
         ESCAPE => return i32::from(close_chat().is_some()),
@@ -71,6 +75,18 @@ pub unsafe extern "C" fn ddb_patch_key(code: i32, _meta: i32, typing: i32) -> i3
         _ => { let _ = steer(code); }
     }
     0
+}
+
+/// The size of the window, once the user has changed it, until the game has it.
+static mut WINDOW: Option<[i32; 2]> = None;
+#[no_mangle]
+pub unsafe extern "C" fn ddb_patch_resize(width: i32, height: i32) { WINDOW = Some([width, height]); }
+/// Draw at the size of the window, as the game does on a PC: it stays sharp,
+/// and a wide window shows more to the sides. The game moves its buttons.
+unsafe fn resize([mut width, mut height]: [i32; 2]) -> Option<()> {
+    let mut full = true;
+    let args = [ptr::from_mut(&mut width).cast(), ptr::from_mut(&mut height).cast(), ptr::from_mut(&mut full).cast()];
+    call_with(class(c"", c"ResolutionManager")?, ptr::null_mut(), c"SetResolution", &args).map(|_| ())
 }
 
 /// Returns 1 if the text box stays open.

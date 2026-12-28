@@ -8,6 +8,10 @@ runs it. The game is not part of this program. AmongUsClip is not made or endors
 
 Download `install.sh` and run `sh install.sh`. **Among Us** then appears in the applications menu.
 
+- The game fills the window at any size and shape. A wide window shows more of the map to the sides.
+- Ctrl and `-`, `+` or `0` in a lobby or match change the size of the interface; it is remembered.
+- With Shift too, they change how much of the map shows. Online that works only once you are dead,
+  because it would be an advantage over other players.
 - `amongusclip --help` lists the options, such as `--practice` for an offline match.
 - New versions of Among Us, DroidBridge and this program are installed when you start it.
 - `sh install.sh --uninstall` removes everything except your saves.
@@ -20,7 +24,7 @@ Download `install.sh` and run `sh install.sh`. **Among Us** then appears in the 
 
 | Place | Contents |
 | --- | --- |
-| `patch` | changes to the running game: keyboard controls, chat keys, the mod stamp, practice and offline start |
+| `patch` | changes to the running game: keyboard controls, chat keys, interface size, map view, the mod stamp, practice and offline start |
 | `patches` | changes to the game's files, if there are any |
 | `src/bridge.rs` | how DroidBridge is started for the game: its signer, servers and patch |
 | `src/google.rs` | the optional, unofficial Google sign-in |

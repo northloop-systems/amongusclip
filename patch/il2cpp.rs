@@ -23,17 +23,24 @@ pub unsafe fn field(object: Handle, name: &CStr) -> Option<*mut u8> {
 /// A class of the game's own code.
 pub unsafe fn class(namespace: &CStr, name: &CStr) -> Option<Handle> { class_in(c"Assembly-CSharp.dll", namespace, name) }
 pub unsafe fn class_in(assembly: &CStr, namespace: &CStr, name: &CStr) -> Option<Handle> {
+    let class = api!(c"il2cpp_class_from_name", unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> Handle)(
+        image(assembly)?, namespace.as_ptr(), name.as_ptr());
+    (!class.is_null()).then_some(class)
+}
+/// An assembly's classes. Going through all assemblies is slow, so the two that
+/// the patch needs are remembered; il2cpp never unloads them.
+unsafe fn image(assembly: &CStr) -> Option<Handle> {
+    static mut KNOWN: [Handle; 2] = [ptr::null_mut(); 2];
+    let named = |image: Handle| Some(CStr::from_ptr(api!(c"il2cpp_image_get_name", unsafe extern "C" fn(Handle) -> *const c_char)(image)) == assembly);
+    for image in KNOWN { if !image.is_null() && named(image)? { return Some(image); } }
     let mut count = 0usize;
     let assemblies = api!(c"il2cpp_domain_get_assemblies", unsafe extern "C" fn(Handle, *mut usize) -> *const Handle)(
         api!(c"il2cpp_domain_get", unsafe extern "C" fn() -> Handle)(), &mut count);
-    (0..count).find_map(|i| {
+    for i in 0..count {
         let image = api!(c"il2cpp_assembly_get_image", Get)(*assemblies.add(i));
-        let file = api!(c"il2cpp_image_get_name", unsafe extern "C" fn(Handle) -> *const c_char)(image);
-        if CStr::from_ptr(file) != assembly { return None; }
-        let class = api!(c"il2cpp_class_from_name", unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> Handle)(
-            image, namespace.as_ptr(), name.as_ptr());
-        (!class.is_null()).then_some(class)
-    })
+        if named(image)? { KNOWN = [image, KNOWN[0]]; return Some(image); }
+    }
+    None
 }
 /// Call a method with reference arguments; `object` is null for a static one.
 /// Returns its result, or None if it is missing or threw.
@@ -76,7 +83,7 @@ pub unsafe fn is(object: Handle, name: &CStr) -> Option<bool> {
 pub unsafe fn enabled(component: Handle) -> Option<bool> { is(component, c"get_isActiveAndEnabled") }
 /// The first live Unity object of a class that passes the test.
 pub unsafe fn find(class: Handle, test: impl Fn(Handle) -> Option<bool>) -> Option<Handle> {
-    let kind = api!(c"il2cpp_type_get_object", Get)(api!(c"il2cpp_class_get_type", Get)(class));
+    let kind = type_of(class)?;
     let resources = class_in(c"UnityEngine.CoreModule.dll", c"UnityEngine", c"Resources")?;
     let all = call_with(resources, ptr::null_mut(), c"FindObjectsOfTypeAll", &[kind])?;
     if all.is_null() { return None; }
@@ -84,3 +91,24 @@ pub unsafe fn find(class: Handle, test: impl Fn(Handle) -> Option<bool>) -> Opti
 }
 pub unsafe fn class_of(object: Handle) -> Option<Handle> { Some(api!(c"il2cpp_object_get_class", Get)(object)) }
 pub unsafe fn unbox(object: Handle) -> Option<Handle> { Some(api!(c"il2cpp_object_unbox", Get)(object)) }
+/// The C# `Type` of a class.
+pub unsafe fn type_of(class: Handle) -> Option<Handle> { Some(api!(c"il2cpp_type_get_object", Get)(api!(c"il2cpp_class_get_type", Get)(class))) }
+/// A new object, whose constructor has not run yet.
+pub unsafe fn create(class: Handle) -> Option<Handle> { Some(api!(c"il2cpp_object_new", Get)(class)) }
+/// Keep an object from being collected; `kept` gives it back.
+pub unsafe fn keep(object: Handle) -> Option<u32> { Some(api!(c"il2cpp_gchandle_new", unsafe extern "C" fn(Handle, bool) -> u32)(object, false)) }
+pub unsafe fn release(handle: u32) -> Option<()> { api!(c"il2cpp_gchandle_free", unsafe extern "C" fn(u32))(handle); Some(()) }
+pub unsafe fn kept(handle: u32) -> Option<Handle> {
+    if handle == 0 { return None; }
+    alive(api!(c"il2cpp_gchandle_get_target", unsafe extern "C" fn(u32) -> Handle)(handle))
+}
+/// Do something with every component of a class below another one, hidden ones too.
+pub unsafe fn each_in(component: Handle, class: Handle, go: impl Fn(Handle) -> Option<()>) -> Option<()> {
+    // Methods are found by name and argument count. A component has another one
+    // with this name and count, its object does not come to that one first.
+    let object = call(class_of(component)?, component, c"get_gameObject")?;
+    let mut hidden = true;
+    let all = call_with(class_of(object)?, object, c"GetComponentsInChildren", &[type_of(class)?, ptr::from_mut(&mut hidden).cast()])?;
+    for i in 0..*all.cast::<usize>().add(3) { if let Some(found) = alive(*all.cast::<Handle>().add(4 + i)) { let _ = go(found); } }
+    Some(())
+}

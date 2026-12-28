@@ -16,3 +16,6 @@ unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32
 unsafe extern "C" fn bcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 { memcmp(a, b, n) }
 #[no_mangle]
 unsafe extern "C" fn strlen(text: *const c_char) -> usize { let mut n = 0; while *text.add(n) != 0 { n += 1; } n }
+/// Rust's core library refers to this for unwinding, which the patch never does.
+#[no_mangle]
+extern "C" fn rust_eh_personality() {}
