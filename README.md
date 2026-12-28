@@ -37,3 +37,9 @@ Your saves are in `~/.local/share/amongusclip`; if the game stops, `last-crash.l
 `release.sh` publishes the version in `Cargo.toml`. It needs the release key in
 `~/.config/amongusclip/release.pem`. Installed copies accept updates signed with
 that key only, so keep a backup of it.
+
+## License
+
+[MIT](LICENSE). The program contains [other people's libraries](THIRD_PARTY.md) under
+their own licenses; after changing them, run `UPDATE_LICENSES=1 cargo test licenses`.
+None of this covers Among Us, which belongs to Innersloth.

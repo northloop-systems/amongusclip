@@ -3,6 +3,7 @@
 mod bridge;
 mod game;
 mod google;
+mod licenses;
 mod menu;
 mod net;
 mod progress;
@@ -25,7 +26,8 @@ Usage: amongusclip [OPTIONS]        download, update and play Among Us
   --login             sign in to Google again
   --logout            forget the Google account
   --uninstall         delete the game and the menu entry; saves are kept
-  --version           print versions";
+  --version           print versions
+  --licenses          print the licenses of this program and what is in it";
 
 pub fn private_dir(path: &Path) -> io::Result<()> { fs::DirBuilder::new().recursive(true).mode(0o700).create(path) }
 pub fn hex(bytes: &[u8]) -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() }
@@ -70,6 +72,7 @@ fn parse() -> Result<Options> {
                 if let Some(game) = game::installed(&data_dir()?).first() { println!("Among Us {}", game.name); }
                 std::process::exit(0);
             }
+            "--licenses" => { licenses::print(); std::process::exit(0); }
             "--help" | "-h" => { println!("{HELP}"); std::process::exit(0); }
             _ => return Err(format!("Unknown option {arg}\n{HELP}").into()),
         }
