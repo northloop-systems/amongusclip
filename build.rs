@@ -1,11 +1,26 @@
-//! Builds patch/ for the game's processor. It needs `rustup target add
-//! aarch64-linux-android`, but no Android tools.
-use std::{env, path::Path, process::Command};
+//! Builds patch/ for the game's processor, and collects patches/. It needs
+//! `rustup target add aarch64-linux-android`, but no Android tools.
+use std::{env, fs, path::Path, process::Command};
+
+/// The file patches as (version code, name, contents), in order of their names.
+fn file_patches(out: &Path) {
+    println!("cargo:rerun-if-changed=patches");
+    let mut files: Vec<_> = fs::read_dir("patches").unwrap().map(|e| fs::canonicalize(e.unwrap().path()).unwrap()).filter(|p| p.extension().is_some_and(|e| e == "ddbpatch")).collect();
+    files.sort();
+    let list: String = files.iter().map(|path| {
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        let (code, name) = name.split_once('-').and_then(|(code, name)| Some((code.parse::<u64>().ok()?, name))).expect("a file patch is not called VERSIONCODE-NAME.ddbpatch");
+        format!("({code}, {name:?}, include_bytes!({:?})),", path.to_str().unwrap())
+    }).collect();
+    fs::write(out.join("patches.rs"), format!("&[{list}]")).unwrap();
+}
 
 fn main() {
     println!("cargo:rerun-if-changed=patch");
     println!("cargo:rerun-if-env-changed=HOME");
-    let out = Path::new(&env::var("OUT_DIR").unwrap()).join("patch.so");
+    let out = env::var("OUT_DIR").unwrap();
+    file_patches(Path::new(&out));
+    let out = Path::new(&out).join("patch.so");
     let status = Command::new(env::var("RUSTC").unwrap())
         .args(["--edition=2021", "--crate-type=cdylib", "--crate-name=patch", "--target=aarch64-linux-android", "-Dwarnings", "-Astatic_mut_refs", "-Copt-level=2", "-Cpanic=abort", "-Cstrip=symbols",
             "-Clinker=rust-lld", "-Clinker-flavor=ld.lld", "-Cdefault-linker-libraries=no", "-Clink-arg=--soname=patch.so", "-Clink-arg=-zdefs", "patch/lib.rs"])

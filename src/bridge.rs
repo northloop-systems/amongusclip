@@ -1,13 +1,16 @@
 //! Runs the game with DroidBridge, which knows nothing about Among Us. What the
 //! game needs beyond Android is here and in patch/.
 use crate::{google, Result};
-use std::{fs, io::{BufRead, BufReader}, net::ToSocketAddrs, os::unix::{fs::OpenOptionsExt, process::CommandExt}, path::Path, process::{Command, Stdio}, time::Duration};
+use std::{fs, io::{BufRead, BufReader}, net::ToSocketAddrs, os::unix::{fs::OpenOptionsExt, process::CommandExt}, path::{Path, PathBuf}, process::{Command, Stdio}, time::Duration};
 
 pub const PACKAGE: &str = "com.innersloth.spacemafia";
 /// SHA-256 of Innersloth's signing certificate.
 const SIGNER: &str = "67a4df80b1d9a488ffdb100754841fd83f909c7c73df16e2468cec75ab81c58a";
 /// AmongUsClip's changes to the running game, built from patch/.
 const PATCH: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/patch.so"));
+/// Changes to the game's files, from patches/: (version code, name, contents).
+/// Each fits only that version.
+pub const FILE_PATCHES: &[(u64, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/patches.rs"));
 /// Innersloth's, Epic's and Unity's servers for the game.
 const SERVERS: [&str; 7] = ["api.epicgames.dev", "backend.innersloth.com", "matchmaker.among.us", "matchmaker-eu.among.us", "matchmaker-as.among.us",
     "www.innersloth.com", "6b8b0d91-4a20-4a00-a3e4-4da4a883a5f0.client-api.unity3dusercontent.com"];
@@ -40,6 +43,12 @@ fn identify(text: &str) -> Result<(u64, String)> {
         if !text.lines().any(|l| l.strip_prefix("split=") == Some(part)) { return Err("it is not a complete Among Us for ARM64 phones".into()); }
     }
     Ok((value("version_code")?.parse()?, value("version")?.into()))
+}
+
+/// Apply file patches to unpacked APKs, into the new folder `to`.
+pub fn patch(runtime: &Path, apks: &Path, patches: &[PathBuf], to: &Path) -> Result<()> {
+    let done = command(runtime, "patch").args([apks, to]).args(patches).output()?;
+    if done.status.success() { Ok(()) } else { Err(problem(&done.stderr).into()) }
 }
 
 /// Make unpacked APKs ready to run, in the new folder `to`.

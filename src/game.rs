@@ -1,6 +1,7 @@
 //! The Among Us package: where it comes from, whether it is genuine, and the
 //! prepared copies of it.
 use crate::{bridge, net, private_dir, progress::Progress, update::version, Result};
+use sha2::{Digest, Sha256};
 use std::{fs, io::{self, Read}, path::{Path, PathBuf}, time::Duration};
 
 const MIRROR: &str = "https://d.apkpure.com/b/XAPK/com.innersloth.spacemafia?version=latest";
@@ -54,15 +55,44 @@ fn icon(apks: &Path) -> Result<Vec<u8>> {
     Ok(icon)
 }
 
+type FilePatch = (u64, &'static str, &'static [u8]);
+/// The file patches for a version, and what tells copies made with them apart.
+fn patches(all: &[FilePatch], code: u64) -> (Vec<FilePatch>, String) {
+    let mine: Vec<_> = all.iter().copied().filter(|p| p.0 == code).collect();
+    let mut sum = Sha256::new();
+    for (_, _, data) in &mine { sum.update(Sha256::digest(data)); }
+    let id = if mine.is_empty() { String::new() } else { format!("-{}", &format!("{:x}", sum.finalize())[..16]) };
+    (mine, id)
+}
+
 fn prepare(game: &Game, runtime: &Path, progress: &mut Progress) -> Result<Ready> {
-    let prepared = game.dir.join(runtime.file_name().ok_or("no runtime")?);
+    let (patches, id) = patches(bridge::FILE_PATCHES, game.code);
+    let mut prepared = runtime.file_name().ok_or("no runtime")?.to_os_string();
+    prepared.push(id);
+    let prepared = game.dir.join(prepared);
     if recent(&prepared.join("rejected")) { return Err(format!("Among Us {} does not start with this AmongUsClip; it may need a newer one.", game.name).into()); }
     if !prepared.is_dir() {
         progress.say(&format!("Preparing Among Us {}", game.name));
         let partial = game.dir.join("new.part");
-        if partial.exists() { fs::remove_dir_all(&partial)?; }
-        bridge::prepare(runtime, &game.dir, &partial, &mut |step| progress.say(step)).map_err(|e| format!("Among Us {} could not be prepared: {e}", game.name))?;
+        let (patched, files) = (game.dir.join("patched.part"), game.dir.join("patches.part"));
+        let clear = || -> Result<()> { for folder in [&partial, &patched, &files] { if folder.exists() { fs::remove_dir_all(folder)?; } } Ok(()) };
+        clear()?;
+        let made = (|| {
+            if patches.is_empty() { return bridge::prepare(runtime, &game.dir, &partial, &mut |step| progress.say(step)); }
+            progress.say("Patching the game");
+            private_dir(&files)?;
+            let mut paths = Vec::new();
+            for (_, name, data) in &patches {
+                let path = files.join(format!("{name}.ddbpatch"));
+                fs::write(&path, data)?;
+                paths.push(path);
+            }
+            bridge::patch(runtime, &game.dir, &paths, &patched)?;
+            bridge::prepare(runtime, &patched, &partial, &mut |step| progress.say(step))
+        })();
+        if let Err(error) = made { clear()?; return Err(format!("Among Us {} could not be prepared: {error}", game.name).into()); }
         fs::rename(&partial, &prepared)?;
+        clear()?;
     }
     Ok(Ready { name: game.name.clone(), apks: game.dir.clone(), prepared })
 }
@@ -135,6 +165,15 @@ pub fn tidy(data: &Path, ready: &Ready, runtime: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_patches_are_only_for_their_version() {
+        let all: [FilePatch; 3] = [(1, "a", b"x"), (1, "b", b"y"), (2, "a", b"x")];
+        let ids: Vec<_> = [&all[..], &all[1..], &all[..1]].iter().map(|a| patches(a, 1).1).collect();
+        assert_eq!(patches(&all, 1).0.len(), 2);
+        assert!(ids[0] != ids[1] && ids[0] != ids[2] && ids[1] != ids[2]);
+        assert_eq!(patches(&all, 3), (vec![], String::new()));
+    }
 
     #[test]
     fn reads_versions_from_file_names() {

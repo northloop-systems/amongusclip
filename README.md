@@ -21,11 +21,12 @@ Download `install.sh` and run `sh install.sh`. **Among Us** then appears in the 
 | Place | Contents |
 | --- | --- |
 | `patch` | changes to the running game: keyboard controls, chat keys, the mod stamp, practice and offline start |
+| `patches` | changes to the game's files, if there are any |
 | `src/bridge.rs` | how DroidBridge is started for the game: its signer, servers and patch |
 | `src/google.rs` | the optional, unofficial Google sign-in |
 | `src/game.rs`, `src/runtime.rs`, `src/update.rs` | downloads and updates of the game, DroidBridge and this program |
 
-The game's files are never changed. If an update does not start, the version before it is used.
+The downloaded game is never changed; file patches go into a copy. If an update does not start, the version before it is used.
 Your saves are in `~/.local/share/amongusclip`; if the game stops, `last-crash.log` there says why.
 
 ## Build
