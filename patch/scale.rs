@@ -94,6 +94,52 @@ unsafe fn shown(name: &CStr) -> Option<Handle> { alive(static_field::<usize>(cla
 unsafe fn tasking() -> bool {
     shown(c"Minigame").is_some_and(|window| class_of(window) != class(c"", c"HauntMenuMinigame"))
 }
+/// Show more of the map behind a task's window, which itself needs the game's own
+/// size: tasks measure in distances on the map, so wires would be drawn too long.
+/// They also ask the main camera where the mouse is. So another camera draws the
+/// map in its place, `by` times as much of it; 1 undoes that.
+unsafe fn split(hud: Handle, follower: Handle, by: f32) -> Option<()> {
+    static mut MAP: u32 = 0;
+    static mut NOW: f32 = 1.0;
+    static mut MASK: i32 = 0;
+    // A new match has a new main camera, and the other one went with the old.
+    let mut map = kept(MAP);
+    if map.is_none() { NOW = 1.0; }
+    if by == NOW { return None; }
+    let kind = unity(c"Camera")?;
+    let main = component(follower, kind)?;
+    if map.is_none() {
+        if MAP != 0 { release(MAP); MAP = 0; }
+        let camera = camera()?;
+        call_with(kind, camera, c"CopyFrom", &[main])?;
+        let place = get(camera, c"get_transform")?;
+        let mut stay = false;
+        call_with(class_of(place)?, place, c"SetParent", &[get(main, c"get_transform")?, ptr::from_mut(&mut stay).cast()])?;
+        set(place, c"set_localPosition", [0.0f32; 3])?;
+        set(place, c"set_localScale", [1.0f32; 3])?;
+        set(camera, c"set_depth", read::<f32>(main, c"get_depth")? + 0.5)?;
+        MAP = keep(camera)?;
+        map = Some(camera);
+    }
+    let map = map?;
+    if NOW == 1.0 {
+        MASK = read(main, c"get_cullingMask")?;
+        set(map, c"set_cullingMask", MASK)?;
+        set(main, c"set_cullingMask", 0i32)?;
+    }
+    if by == 1.0 { set(main, c"set_cullingMask", MASK)?; }
+    set(map, c"set_orthographicSize", read::<f32>(main, c"get_orthographicSize")? * by)?;
+    set(map, c"set_enabled", by != 1.0)?;
+    // What is dark comes from a camera of its own, on a sheet over the map.
+    let more = by / NOW;
+    NOW = by;
+    if let Some(shadows) = component(follower, class(c"", c"ShadowCamera")?).and_then(|s| component(s, kind)) {
+        set(shadows, c"set_orthographicSize", read::<f32>(shadows, c"get_orthographicSize")? * more)?;
+    }
+    let sheet = part(hud, c"ShadowQuad")?;
+    let [x, y, z] = read::<[f32; 3]>(sheet, c"get_localScale")?;
+    set(sheet, c"set_localScale", [x * more, y * more, z])
+}
 /// Follow a task's window at once, before it is drawn wrong.
 pub unsafe fn tasks() {
     static mut OPEN: bool = false;
@@ -107,21 +153,49 @@ pub unsafe fn tasks() {
 pub unsafe fn view() -> Option<()> {
     /// What the last change was made to.
     static mut AT: i32 = 100;
-    // Tasks measure in distances on the map: wires would be drawn too long.
-    let to = if tasking() { 100 } else { VIEW };
-    if to == 100 && AT == 100 { return None; }
+    if VIEW == 100 && AT == 100 { return None; }
     let hud = HUD.get()?;
     let follower = alive(*field(hud, c"PlayerCam")?.cast::<Handle>())?;
     let place = get(follower, c"get_transform")?;
-    let size = to as f32 / 100.0;
+    let whole = VIEW as f32 / 100.0;
+    let (size, map) = if tasking() { (1.0, whole) } else { (whole, 1.0) };
     let [now, ..] = read::<[f32; 3]>(place, c"get_localScale")?;
     if now != size {
+        let _ = split(hud, follower, 1.0);
+        // The security cameras hang here too, while somebody watches them. They
+        // must stay where they are, and see as much as before.
+        static mut WATCHED: [(Handle, [f32; 3]); 16] = [(ptr::null_mut(), [0.0; 3]); 16];
+        static mut COUNT: usize = 0;
+        COUNT = 0;
+        let shadows = component(follower, class(c"", c"ShadowCamera")?).and_then(|s| component(s, unity(c"Camera")?));
+        each_in(follower, unity(c"Camera")?, |camera| {
+            if Some(camera) != shadows && get(camera, c"get_targetTexture").is_some() {
+                let place = get(camera, c"get_transform")?;
+                *WATCHED.get_mut(COUNT)? = (place, read(place, c"get_position")?);
+                COUNT += 1;
+                return None;
+            }
+            set(camera, c"set_orthographicSize", read::<f32>(camera, c"get_orthographicSize")? * size / now)
+        })?;
         set(place, c"set_localScale", [size, size, 1.0])?;
-        each_in(follower, unity(c"Camera")?, |camera| set(camera, c"set_orthographicSize", read::<f32>(camera, c"get_orthographicSize")? * size / now))?;
+        // Binoculars remember their place in the window instead.
+        if shown(c"Minigame").is_some_and(|window| class_of(window) == class(c"", c"FungleSurveillanceMinigame")) { COUNT = 0; }
+        for (place, at) in &WATCHED[..COUNT] { let _ = set(*place, c"set_position", *at); }
     }
-    AT = to;
+    let _ = split(hud, follower, map);
+    AT = VIEW;
     CHANGED = true;
     apply(now != size)
+}
+
+/// A new camera, which does not draw yet.
+unsafe fn camera() -> Option<Handle> {
+    let kind = unity(c"GameObject")?;
+    let object = create(kind)?;
+    call(kind, object, c".ctor")?;
+    let camera = alive(call_with(kind, object, c"AddComponent", &[type_of(unity(c"Camera")?)?])?)?;
+    set(camera, c"set_enabled", false)?;
+    Some(camera)
 }
 
 /// A camera that never draws. The game puts its buttons at the edges of what a
@@ -130,11 +204,7 @@ struct Ruler(u32);
 impl Ruler {
     unsafe fn get(&mut self, height: f32, aspect: f32) -> Option<Handle> {
         let camera = if let Some(camera) = kept(self.0) { camera } else {
-            let kind = unity(c"GameObject")?;
-            let object = create(kind)?;
-            call(kind, object, c".ctor")?;
-            let camera = alive(call_with(kind, object, c"AddComponent", &[type_of(unity(c"Camera")?)?])?)?;
-            set(camera, c"set_enabled", false)?;
+            let camera = camera()?;
             set(camera, c"set_orthographic", true)?;
             self.0 = keep(camera)?;
             camera
