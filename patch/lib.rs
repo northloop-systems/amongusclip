@@ -63,6 +63,7 @@ pub unsafe extern "C" fn ddb_patch_frame() {
     if FRAME % 30 != 0 { return; }
     if !SELECTED { SELECTED = select().is_some(); }
     let _ = listen();
+    let _ = wheel();
     let _ = scale::menu();
     if !STAMPED { STAMPED = stamp().is_some(); }
 }
@@ -157,6 +158,18 @@ unsafe fn submit() -> Option<bool> {
     let chat = find(class(c"", c"FreeChatInputField")?, |f| Some(*field(f, c"textArea")?.cast::<Handle>() == text_box)).is_some();
     call(class_of(event)?, event, c"Invoke")?;
     Some(chat)
+}
+/// Let one step of the wheel move the chat by about one message. The game's own
+/// step is less than a third of one.
+unsafe fn wheel() -> Option<()> {
+    /// The chat that has it. There is a new one for each match.
+    static mut DONE: u32 = 0;
+    if kept(DONE).is_some() { return None; }
+    let chat = alive(*field(scale::hud()?, c"Chat")?.cast::<Handle>())?;
+    *field(alive(*field(chat, c"scroller")?.cast::<Handle>())?, c"ScrollWheelSpeed")?.cast::<f32>() = 0.8;
+    if DONE != 0 { release(DONE); }
+    DONE = keep(chat)?;
+    Some(())
 }
 /// Frames left in which opening chat may still take the text cursor.
 static mut OPENING: u32 = 0;

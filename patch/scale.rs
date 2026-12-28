@@ -87,6 +87,7 @@ impl Only {
     }
 }
 static mut HUD: Only = Only::new(c"HudManager");
+pub unsafe fn hud() -> Option<Handle> { (*ptr::addr_of_mut!(HUD)).get() }
 static mut STAMPER: Only = Only::new(c"ModManager");
 unsafe fn shown(name: &CStr) -> Option<Handle> { alive(static_field::<usize>(class(c"", name)?, c"Instance")? as Handle) }
 

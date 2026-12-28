@@ -128,16 +128,20 @@ fn start() -> Result<()> {
     // Without it the game still works.
     let voice = options.voice.then(|| if bridge::hidden() { Ok(None) } else { voice::ensure(&data, &mut progress).map(Some) });
     let voice = voice.and_then(|app| app.inspect_err(|error| progress::fail(&format!("There is no voice chat this time: {error}"))).ok());
-    let log = data.join("last-crash.log");
+    let (last, log) = (data.join("last.log"), data.join("last-crash.log"));
     loop {
         progress.say(&format!("Starting Among Us {}", ready.name));
         progress.hide();
         let begin = std::time::Instant::now();
-        let session = bridge::Session { runtime: &runtime, game: &ready.prepared, data: &data, log: &log, practice: options.practice, voice: voice.as_ref().map(|app| app.as_deref()), size: &options.size };
+        let session = bridge::Session { runtime: &runtime, game: &ready.prepared, data: &data, log: &last, practice: options.practice, voice: voice.as_ref().map(|app| app.as_deref()), size: &options.size };
         // Only blame an update: something must have worked before it.
         let early = |ready: &game::Ready| begin.elapsed().as_secs() < 60 && !ready.proven();
         let older = runtime::installed(&data).into_iter().map(|r| r.dir).find(|dir| *dir != runtime);
-        match session.play()? {
+        let _ = fs::remove_file(&last);
+        let end = session.play();
+        // The next game replaces the last log, but not that of a crash.
+        if !matches!(end, Ok(bridge::End::Closed)) && last.exists() { fs::copy(&last, &log)?; }
+        match end? {
             bridge::End::Closed => {
                 if begin.elapsed().as_secs() >= 60 { game::tidy(&data, &ready, &runtime)?; }
                 return Ok(());

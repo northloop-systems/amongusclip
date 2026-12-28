@@ -41,7 +41,8 @@ a copy of what it looks for: players, positions, roles, doors and so on. It send
 | `src/game.rs`, `src/runtime.rs`, `src/update.rs` | downloads and updates of the game, DroidBridge and this program |
 
 The downloaded game is never changed; file patches go into a copy. If an update does not start, the version before it is used.
-Your saves are in `~/.local/share/amongusclip`; if the game stops, `last-crash.log` there says why.
+Your saves are in `~/.local/share/amongusclip`; `last.log` there says what happened in the last game, and `last-crash.log` in the last one that crashed.
+Look through a log before you share it: it can contain things about your account.
 
 ## Build
 
