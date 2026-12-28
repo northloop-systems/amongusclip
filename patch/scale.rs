@@ -90,13 +90,25 @@ static mut HUD: Only = Only::new(c"HudManager");
 static mut STAMPER: Only = Only::new(c"ModManager");
 unsafe fn shown(name: &CStr) -> Option<Handle> { alive(static_field::<usize>(class(c"", name)?, c"Instance")? as Handle) }
 
+/// Whether a task's window is open. The menu for haunting is none.
+unsafe fn tasking() -> bool {
+    shown(c"Minigame").is_some_and(|window| class_of(window) != class(c"", c"HauntMenuMinigame"))
+}
+/// Follow a task's window at once, before it is drawn wrong.
+pub unsafe fn tasks() {
+    static mut OPEN: bool = false;
+    if VIEW == 100 || tasking() == OPEN { return; }
+    OPEN = !OPEN;
+    let _ = view();
+}
 /// Show the chosen part of the map. Everything on the screen hangs on the main
 /// camera, so it grows with what the camera sees, and looks the same.
 /// Call between frames.
 pub unsafe fn view() -> Option<()> {
     /// What the last change was made to.
     static mut AT: i32 = 100;
-    let to = VIEW;
+    // Tasks measure in distances on the map: wires would be drawn too long.
+    let to = if tasking() { 100 } else { VIEW };
     if to == 100 && AT == 100 { return None; }
     let hud = HUD.get()?;
     let follower = alive(*field(hud, c"PlayerCam")?.cast::<Handle>())?;

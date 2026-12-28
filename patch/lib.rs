@@ -9,6 +9,7 @@
 mod il2cpp;
 mod memory;
 mod scale;
+mod state;
 
 use core::{ffi::{c_char, c_void, CStr}, ptr};
 use il2cpp::{alive, call, call_with, class, class_of, enabled, export, field, find, invoke, is, keep, kept, position, release, set_static, static_field, unbox};
@@ -32,12 +33,14 @@ fn panic(_: &core::panic::PanicInfo) -> ! { loop {} }
 
 static mut PRACTICE: bool = false;
 static mut OFFLINE: bool = false;
+static mut VOICE: bool = false;
 
 #[no_mangle]
 pub unsafe extern "C" fn ddb_patch_start(host: &'static Host) -> i32 {
     if host.version != 1 { return 0; }
     HOST = Some(host);
     PRACTICE = (host.option)(c"practice".as_ptr()) != 0;
+    VOICE = (host.option)(c"voice".as_ptr()) != 0;
     OFFLINE = (host.option)(c"offline".as_ptr()) != 0;
     1
 }
@@ -55,6 +58,7 @@ pub unsafe extern "C" fn ddb_patch_frame() {
     if PRACTICE && practice().is_some() { PRACTICE = false; }
     if OPENING > 0 { let _ = focus_chat(); }
     if let Some(size) = WINDOW { if resize(size).is_some() { WINDOW = None; } }
+    scale::tasks();
     if FRAME % 10 == 0 { let _ = scale::view(); let _ = scale::apply(false); }
     if FRAME % 30 != 0 { return; }
     if !SELECTED { SELECTED = select().is_some(); }
@@ -89,6 +93,15 @@ unsafe fn resize([mut width, mut height]: [i32; 2]) -> Option<()> {
     let mut full = true;
     let args = [ptr::from_mut(&mut width).cast(), ptr::from_mut(&mut height).cast(), ptr::from_mut(&mut full).cast()];
     call_with(class(c"", c"ResolutionManager")?, ptr::null_mut(), c"SetResolution", &args).map(|_| ())
+}
+
+/// With the option `voice`, tell AmongUsClip about the match, five times a second.
+#[no_mangle]
+pub unsafe extern "C" fn ddb_patch_output(to: *mut u8, room: usize) -> usize {
+    static mut FRAME: usize = 0;
+    FRAME += 1;
+    if !VOICE || FRAME % 6 != 0 || export(c"il2cpp_init").is_null() { return 0; }
+    state::write(to, room).unwrap_or(0)
 }
 
 /// Returns 1 if the text box stays open.

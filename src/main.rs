@@ -9,6 +9,7 @@ mod net;
 mod progress;
 mod runtime;
 mod update;
+mod voice;
 
 use progress::Progress;
 use std::{env, fs, io, os::unix::fs::DirBuilderExt, path::{Path, PathBuf}};
@@ -18,6 +19,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HELP: &str = "\
 Usage: amongusclip [OPTIONS]        download, update and play Among Us
   --practice          straight into an offline practice match, with a separate save
+  --voice             with voice chat: starts BetterCrewLink too (138 MB to download once)
   --size WIDTHxHEIGHT window size (default 1280x720)
   --file PATH         install this .xapk/.apkm file or folder of APKs instead of downloading
   --source URL        download from here from now on; \"default\" for the usual mirror
@@ -43,7 +45,7 @@ fn data_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
-struct Options { practice: bool, size: String, file: Option<PathBuf>, source: Option<String>, look: bool, login: bool, logout: bool, install: bool, uninstall: bool }
+struct Options { practice: bool, voice: bool, size: String, file: Option<PathBuf>, source: Option<String>, look: bool, login: bool, logout: bool, install: bool, uninstall: bool }
 
 fn size(text: String) -> Option<String> {
     let (width, height) = text.split_once('x')?;
@@ -52,12 +54,13 @@ fn size(text: String) -> Option<String> {
 }
 
 fn parse() -> Result<Options> {
-    let mut options = Options { practice: false, size: "1280x720".into(), file: None, source: None, look: true, login: false, logout: false, install: false, uninstall: false };
+    let mut options = Options { practice: false, voice: false, size: "1280x720".into(), file: None, source: None, look: true, login: false, logout: false, install: false, uninstall: false };
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value"));
         match arg.as_str() {
             "--practice" => options.practice = true,
+            "--voice" => options.voice = true,
             "--size" => options.size = size(value()?).ok_or("--size needs something like 1280x720")?,
             "--file" => options.file = Some(value()?.into()),
             "--source" => options.source = Some(value()?),
@@ -92,7 +95,7 @@ fn start() -> Result<()> {
     let lock = fs::File::create(data.join("lock"))?;
     if lock.try_lock().is_err() { return Err("AmongUsClip is already running.".into()); }
     if options.uninstall {
-        for name in ["games", "runtime", "programs"] { if data.join(name).exists() { fs::remove_dir_all(data.join(name))?; } }
+        for name in ["games", "runtime", "programs", "voice"] { if data.join(name).exists() { fs::remove_dir_all(data.join(name))?; } }
         menu::remove(&data)?;
         for name in ["download.part", "download.name", "icon.png", "patch.so", "sign-in"] { if data.join(name).exists() { fs::remove_file(data.join(name))?; } }
         println!("Removed. Your saves are still in {}", data.display());
@@ -105,6 +108,7 @@ fn start() -> Result<()> {
     let mut progress = Progress::new();
     if options.install { menu::add(&data)?; }
     if options.look { update::program(&data, &lock, &mut progress); }
+    if let Err(error) = menu::renew(&data) { eprintln!("The menu entry stays as it was: {error}"); }
     let mut runtime = runtime::ensure(&data, options.look, &mut progress)?.dir;
     let mut ready = game::ensure(&data, &runtime, options.file.as_deref(), options.look, &mut progress)?;
 
@@ -121,12 +125,15 @@ fn start() -> Result<()> {
             Err(error) => { fs::write(&declined, "")?; eprintln!("Not signed in: {error}. Use --login to try again."); }
         }
     }
+    // Without it the game still works.
+    let voice = options.voice.then(|| if bridge::hidden() { Ok(None) } else { voice::ensure(&data, &mut progress).map(Some) });
+    let voice = voice.and_then(|app| app.inspect_err(|error| progress::fail(&format!("There is no voice chat this time: {error}"))).ok());
     let log = data.join("last-crash.log");
     loop {
         progress.say(&format!("Starting Among Us {}", ready.name));
         progress.hide();
         let begin = std::time::Instant::now();
-        let session = bridge::Session { runtime: &runtime, game: &ready.prepared, data: &data, log: &log, practice: options.practice, size: &options.size };
+        let session = bridge::Session { runtime: &runtime, game: &ready.prepared, data: &data, log: &log, practice: options.practice, voice: voice.as_ref().map(|app| app.as_deref()), size: &options.size };
         // Only blame an update: something must have worked before it.
         let early = |ready: &game::Ready| begin.elapsed().as_secs() < 60 && !ready.proven();
         let older = runtime::installed(&data).into_iter().map(|r| r.dir).find(|dir| *dir != runtime);
@@ -157,6 +164,6 @@ fn main() {
     let result = if env::args_os().nth(1).is_some_and(|a| a == "__google-window") {
         if let Err(error) = google::window() { eprintln!("{error}"); std::process::exit(1); }
         return;
-    } else { start() };
+    } else if env::args_os().nth(1).is_some_and(|a| a == voice::STAND_IN) { voice::stand_in() } else { start() };
     if let Err(error) = result { progress::fail(&error.to_string()); std::process::exit(1); }
 }

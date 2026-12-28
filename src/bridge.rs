@@ -1,6 +1,6 @@
 //! Runs the game with DroidBridge, which knows nothing about Among Us. What the
 //! game needs beyond Android is here and in patch/.
-use crate::{google, Result};
+use crate::{google, voice, Result};
 use std::{fs, io::{BufRead, BufReader}, net::ToSocketAddrs, os::unix::{fs::OpenOptionsExt, process::CommandExt}, path::{Path, PathBuf}, process::{Command, Stdio}, time::Duration};
 
 pub const PACKAGE: &str = "com.innersloth.spacemafia";
@@ -60,7 +60,7 @@ pub fn prepare(runtime: &Path, apks: &Path, to: &Path, say: &mut dyn FnMut(&str)
     if done.status.success() { Ok(()) } else { Err(problem(&done.stderr).into()) }
 }
 
-pub struct Session<'a> { pub runtime: &'a Path, pub game: &'a Path, pub data: &'a Path, pub log: &'a Path, pub practice: bool, pub size: &'a str }
+pub struct Session<'a> { pub runtime: &'a Path, pub game: &'a Path, pub data: &'a Path, pub log: &'a Path, pub practice: bool, /** With voice chat, and the BetterCrewLink to start for it. */ pub voice: Option<Option<&'a Path>>, pub size: &'a str }
 pub enum End { Closed, Crashed }
 
 impl Session<'_> {
@@ -94,7 +94,14 @@ impl Session<'_> {
                 });
             }
         }
-        let done = command.stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?.wait_with_output();
+        command.stdout(Stdio::null());
+        let voice = self.voice.and_then(|app| voice::start(app).inspect_err(|error| eprintln!("There is no voice chat: {error}")).ok()).map(|(voice, pipe)| {
+            command.args(["--option", "voice"]).stdout(pipe);
+            voice
+        });
+        let done = command.stderr(Stdio::piped()).spawn()?.wait_with_output();
+        drop(command); // It holds the pipe too.
+        drop(voice);
         let _ = fs::remove_file(&token);
         let done = done?;
         match done.status.code() { Some(0) => Ok(End::Closed), Some(3) => Ok(End::Crashed), _ => Err(problem(&done.stderr).into()) }

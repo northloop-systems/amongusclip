@@ -8,24 +8,45 @@ type Member = unsafe extern "C" fn(Handle, *const c_char) -> Handle;
 type Invoke = unsafe extern "C" fn(Handle, Handle, *const Handle, *mut Handle) -> Handle;
 pub unsafe fn export(name: &CStr) -> Handle { find_symbol(c"libil2cpp.so", name) }
 macro_rules! api { ($name:expr, $type:ty) => {{
-    let f = export($name);
-    if f.is_null() { return None; }
-    transmute::<Handle, $type>(f)
+    static mut FOUND: Handle = ptr::null_mut();
+    if FOUND.is_null() { FOUND = export($name); }
+    if FOUND.is_null() { return None; }
+    transmute::<Handle, $type>(FOUND)
 }}; }
+
+/// What was found by name before, since searching is slow and nothing moves.
+/// Every name is a literal, so its address stands for its text.
+unsafe fn remember(inside: Handle, name: &CStr, kind: usize, search: impl FnOnce() -> Option<usize>) -> Option<usize> {
+    const SIZE: usize = 1024;
+    static mut KNOWN: [([usize; 3], usize); SIZE] = [([0; 3], 0); SIZE];
+    let key = [inside as usize, name.as_ptr() as usize, kind];
+    let place = &mut KNOWN[((key[0] >> 4) ^ key[1].wrapping_mul(31) ^ kind) % SIZE];
+    if place.0 != key { *place = (key, search()?); }
+    Some(place.1)
+}
+/// The kinds besides methods, which use their number of arguments.
+const FIELD: usize = 100;
+const CLASS: usize = 101;
 
 /// Address of a named instance field.
 pub unsafe fn field(object: Handle, name: &CStr) -> Option<*mut u8> {
     if object.is_null() { return None; }
-    let field = api!(c"il2cpp_class_get_field_from_name", Member)(api!(c"il2cpp_object_get_class", Get)(object), name.as_ptr());
-    if field.is_null() { return None; }
-    Some(object.cast::<u8>().add(api!(c"il2cpp_field_get_offset", unsafe extern "C" fn(Handle) -> usize)(field)))
+    let class = api!(c"il2cpp_object_get_class", Get)(object);
+    let offset = remember(class, name, FIELD, || {
+        let field = api!(c"il2cpp_class_get_field_from_name", Member)(class, name.as_ptr());
+        if field.is_null() { return None; }
+        Some(api!(c"il2cpp_field_get_offset", unsafe extern "C" fn(Handle) -> usize)(field))
+    })?;
+    Some(object.cast::<u8>().add(offset))
 }
 /// A class of the game's own code.
 pub unsafe fn class(namespace: &CStr, name: &CStr) -> Option<Handle> { class_in(c"Assembly-CSharp.dll", namespace, name) }
 pub unsafe fn class_in(assembly: &CStr, namespace: &CStr, name: &CStr) -> Option<Handle> {
-    let class = api!(c"il2cpp_class_from_name", unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> Handle)(
-        image(assembly)?, namespace.as_ptr(), name.as_ptr());
-    (!class.is_null()).then_some(class)
+    remember(namespace.as_ptr() as Handle, name, CLASS, || {
+        let class = api!(c"il2cpp_class_from_name", unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> Handle)(
+            image(assembly)?, namespace.as_ptr(), name.as_ptr());
+        (!class.is_null()).then_some(class as usize)
+    }).map(|class| class as Handle)
 }
 /// An assembly's classes. Going through all assemblies is slow, so the two that
 /// the patch needs are remembered; il2cpp never unloads them.
@@ -45,8 +66,10 @@ unsafe fn image(assembly: &CStr) -> Option<Handle> {
 /// Call a method with reference arguments; `object` is null for a static one.
 /// Returns its result, or None if it is missing or threw.
 pub unsafe fn call_with(class: Handle, object: Handle, name: &CStr, args: &[Handle]) -> Option<Handle> {
-    let method = api!(c"il2cpp_class_get_method_from_name", unsafe extern "C" fn(Handle, *const c_char, i32) -> Handle)(class, name.as_ptr(), args.len() as i32);
-    if method.is_null() { return None; }
+    let method = remember(class, name, args.len(), || {
+        let method = api!(c"il2cpp_class_get_method_from_name", unsafe extern "C" fn(Handle, *const c_char, i32) -> Handle)(class, name.as_ptr(), args.len() as i32);
+        (!method.is_null()).then_some(method as usize)
+    })? as Handle;
     let mut error = ptr::null_mut();
     let result = api!(c"il2cpp_runtime_invoke", Invoke)(method, object, args.as_ptr(), &mut error);
     error.is_null().then_some(result)

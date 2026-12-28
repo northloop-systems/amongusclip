@@ -17,7 +17,8 @@ fn quote(path: &Path) -> String {
 fn entry(program: &Path, icon: &Path) -> String {
     let (exec, icon) = (quote(program), icon.display());
     format!("[Desktop Entry]\nType=Application\nName=Among Us\nComment=Play Among Us\nExec={exec}\nIcon={icon}\nTerminal=false\nCategories=Game;\n\
-        Keywords=impostor;crewmate;amongusclip;\nStartupWMClass=DroidBridge\nActions=practice;login;\n\n\
+        Keywords=impostor;crewmate;amongusclip;\nStartupWMClass=DroidBridge\nActions=voice;practice;login;\n\n\
+        [Desktop Action voice]\nName=Play with voice chat (BetterCrewLink)\nExec={exec} --voice\n\n\
         [Desktop Action practice]\nName=Practice on The Skeld (offline)\nExec={exec} --practice\n\n[Desktop Action login]\nName=Sign in to Google again\nExec={exec} --login\n")
 }
 
@@ -37,6 +38,15 @@ pub fn add(data: &Path) -> Result<()> {
     fs::write(folder.join("amongusclip.desktop"), entry(&program, &data.join("icon.png")))?;
     refresh(&folder);
     Ok(())
+}
+
+/// Bring an entry from an older version up to date, with the program it starts:
+/// that one would not know the new options.
+pub fn renew(data: &Path) -> Result<()> {
+    let old = fs::read_to_string(applications(data)?.join("amongusclip.desktop")).unwrap_or_default();
+    // Only an installed copy may take the place of the program.
+    if old.is_empty() || old.contains("\nActions=voice;") || !env::current_exe()?.starts_with(data.join("programs")) { return Ok(()); }
+    add(data)
 }
 
 pub fn remove(data: &Path) -> Result<()> {
