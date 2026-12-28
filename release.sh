@@ -9,9 +9,15 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 if gh release view "v$version" -R $repo > /dev/null 2>&1; then echo "v$version is already published" >&2; exit 1; fi
 public=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | xxd -p -c 64)
 grep -q "\"$public\"" src/update.rs || { echo "The program expects another release key" >&2; exit 1; }
+# Keep the folders of this computer out of the program: compilers otherwise write
+# the path of each source file into it.
+export RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/amongusclip"
+export CFLAGS="-ffile-prefix-map=$HOME=/build"
 cargo build --release --locked
+program=${CARGO_TARGET_DIR:-target}/release/amongusclip
+if grep -qaF -e "$HOME" -e "$PWD" "$program"; then echo "The program contains a path of this computer" >&2; exit 1; fi
 out=$(mktemp -d); trap 'rm -rf -- "${out:?}"' EXIT
-cp "${CARGO_TARGET_DIR:-target}/release/amongusclip" install.sh "$out/"
+cp "$program" install.sh "$out/"
 cd "$out"
 printf '{"version":"%s","url":"https://github.com/%s/releases/download/v%s/amongusclip","sha256":"%s"}\n' \
     "$version" $repo "$version" "$(sha256sum amongusclip | cut -d' ' -f1)" > amongusclip.json
