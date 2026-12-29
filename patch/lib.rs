@@ -12,7 +12,7 @@ mod scale;
 mod state;
 
 use core::{ffi::{c_char, c_void, CStr}, ptr};
-use il2cpp::{alive, call, call_with, class, class_of, enabled, export, field, find, invoke, is, keep, kept, position, release, set_static, static_field, unbox};
+use il2cpp::{alive, call, call_with, class, class_in, class_of, enabled, export, field, find, invoke, is, keep, kept, position, release, set_static, static_field, string, unbox};
 
 type Handle = *mut c_void;
 
@@ -60,12 +60,12 @@ pub unsafe extern "C" fn ddb_patch_frame() {
     if OPENING > 0 { let _ = focus_chat(); }
     if let Some(size) = WINDOW { if resize(size).is_some() { WINDOW = None; } }
     let _ = leave();
+    let _ = wheel();
     scale::tasks();
     if FRAME % 10 == 0 { let _ = scale::view(); let _ = scale::apply(false); }
     if FRAME % 30 != 0 { return; }
     if !SELECTED { SELECTED = select().is_some(); }
     let _ = listen();
-    let _ = wheel();
     let _ = scale::menu();
     if !STAMPED { STAMPED = stamp().is_some(); }
 }
@@ -167,16 +167,25 @@ unsafe fn submit() -> Option<bool> {
     call(class_of(event)?, event, c"Invoke")?;
     Some(chat)
 }
-/// Let one step of the wheel move the chat by about one message. The game's own
-/// step is less than a third of one.
+/// Let one step of the wheel move any list by about one message of the chat. The
+/// game's own step is less than a third of one. Finding the lists takes a while,
+/// so look for them only when the wheel turns. That includes lists which are not
+/// open yet, and those that the game makes copies of.
 unsafe fn wheel() -> Option<()> {
-    /// The chat that has it. There is a new one for each match.
-    static mut DONE: u32 = 0;
-    if kept(DONE).is_some() { return None; }
-    let chat = alive(*field(scale::hud()?, c"Chat")?.cast::<Handle>())?;
-    *field(alive(*field(chat, c"scroller")?.cast::<Handle>())?, c"ScrollWheelSpeed")?.cast::<f32>() = 0.8;
-    if DONE != 0 { release(DONE); }
-    DONE = keep(chat)?;
+    const STEP: f32 = 0.8;
+    /// Frames until it is worth looking again.
+    static mut REST: u32 = 0;
+    REST = REST.saturating_sub(1);
+    let input = class_in(c"UnityEngine.InputLegacyModule.dll", c"UnityEngine", c"Input")?;
+    // On Android, its `mouseScrollDelta` is always 0.
+    let turned = call_with(input, ptr::null_mut(), c"GetAxisRaw", &[string(c"Mouse ScrollWheel")?]).filter(|t| !t.is_null())?;
+    if *unbox(turned)?.cast::<f32>() == 0.0 || REST > 0 { return None; }
+    REST = 15;
+    find(class(c"", c"Scroller")?, |list| {
+        let speed = field(list, c"ScrollWheelSpeed")?.cast::<f32>();
+        if *speed > 0.0 && *speed < STEP { *speed = STEP; }
+        None
+    });
     Some(())
 }
 /// Frames left in which opening chat may still take the text cursor.
