@@ -101,7 +101,13 @@ unsafe fn resize([mut width, mut height]: [i32; 2]) -> Option<()> {
 pub unsafe extern "C" fn ddb_patch_output(to: *mut u8, room: usize) -> usize {
     static mut FRAME: usize = 0;
     FRAME += 1;
+    static mut CHECKED: bool = false;
     if !VOICE || FRAME % 6 != 0 || export(c"il2cpp_init").is_null() { return 0; }
+    if !CHECKED {
+        let Some(length) = state::check(to, room) else { return 0; };
+        CHECKED = true;
+        if length > 0 { return length; }
+    }
     state::write(to, room).unwrap_or(0)
 }
 

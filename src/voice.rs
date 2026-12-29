@@ -3,9 +3,9 @@
 //! reads the match from its memory. So this program runs a second copy of itself
 //! under that name, which holds what patch/state.rs tells about the match, laid
 //! out like in the PC game. Nothing is written back.
-use crate::{hex, net, progress::Progress, Result};
+use crate::{hex, net, progress::{self, Progress}, Result};
 use sha2::Digest;
-use std::{env, ffi::c_void, fs, io::{self, Read}, os::unix::process::CommandExt, path::{Path, PathBuf}, process::{Child, ChildStdin, Command, Stdio}, ptr, sync::atomic::{fence, Ordering}};
+use std::{env, ffi::c_void, fs, io::{self, Read}, os::{fd::AsRawFd, unix::process::CommandExt}, path::{Path, PathBuf}, process::{Child, ChildStdin, Command, Stdio}, ptr, sync::atomic::{fence, Ordering}};
 
 /// Newer versions do not work on Linux.
 const VERSION: &str = "3.2.2";
@@ -74,6 +74,17 @@ impl Drop for Voice {
     }
 }
 
+/// The first bit of a length in patch/state.rs: the names of what is missing follow.
+const MISSING: u32 = 1 << 31;
+/// How long the game may take until it says something, in seconds.
+const PATIENCE: i32 = 120;
+
+/// Say that voice chat will not work, without keeping the game waiting.
+fn complain(details: String) {
+    std::thread::spawn(move || progress::fail(&format!("Voice chat may not work with this version of Among Us until AmongUsClip is updated. \
+        You can keep playing without it.\n\nFor a bug report: {details}")));
+}
+
 /// Be the stand-in, until the input ends.
 pub fn stand_in() -> Result<()> {
     env::set_current_dir("/")?;
@@ -81,13 +92,18 @@ pub fn stand_in() -> Result<()> {
     let mut memory = Memory::new()?;
     let mut message = vec![];
     let mut seen = false;
+    let mut wait = libc::pollfd { fd: input.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    // SAFETY: one valid entry. Nothing was read yet, so nothing is in the buffer.
+    if unsafe { libc::poll(&mut wait, 1, PATIENCE * 1000) } == 0 { complain("the game says nothing about the match".into()); }
     loop {
         let mut length = [0; 4];
         if let Err(error) = input.read_exact(&mut length) { return if error.kind() == io::ErrorKind::UnexpectedEof { Ok(()) } else { Err(error.into()) }; }
-        let length = u32::from_le_bytes(length) as usize;
+        let length = u32::from_le_bytes(length);
+        let (length, missing) = ((length & !MISSING) as usize, length & MISSING != 0);
         if length > 1 << 16 { return Err("the game sent something else than a match".into()); }
         message.resize(length, 0);
         input.read_exact(&mut message)?;
+        if missing { complain(format!("missing {}", String::from_utf8_lossy(&message))); continue; }
         if Match::read(&message).and_then(|game| memory.show(&game)).is_none() || seen { continue; }
         seen = true;
         // SAFETY: both only change how this process looks to others. BetterCrewLink

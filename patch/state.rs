@@ -20,6 +20,56 @@ impl Message {
         for i in 0..length { self.put(*text.cast::<u8>().add(20).cast::<u16>().add(i))?; }
         Some(())
     }
+    /// A name for the list of what is missing.
+    unsafe fn name(&mut self, parts: &[&CStr]) -> Option<()> {
+        if self.length > 4 { self.put(*b", ")?; }
+        for part in parts { for byte in part.to_bytes() { self.put(*byte)?; } }
+        Some(())
+    }
+}
+
+/// Everything below that is found by name, so that a game update that changes
+/// one of them is noticed. What is missing would otherwise count as zero.
+const NEEDED: [(&CStr, &[&CStr]); 18] = [
+    (c"AmongUsClient", &[c"Instance", c"GameState", c"GameId", c"HostId", c"ClientId"]),
+    (c"MeetingHud", &[c"Instance", c"state"]),
+    (c"GameOptionsManager", &[c"<Instance>k__BackingField", c"currentGameOptions"]),
+    (c"PlayerControl", &[c"LocalPlayer", c"lightSource", c"inVent", c"isDummy", c"<CurrentOutfitType>k__BackingField", c"get_CurrentOutfit", c"get_transform"]),
+    (c"LightSource", &[c"viewDistance"]),
+    (c"ShipStatus", &[c"Instance", c"Systems", c"AllDoors"]),
+    (c"HudOverrideSystemType", &[c"get_IsActive"]),
+    (c"HqHudSystemType", &[c"get_IsActive"]),
+    (c"Minigame", &[c"Instance"]),
+    (c"SurveillanceMinigame", &[c"FilteredRooms"]),
+    (c"PlanetSurveillanceMinigame", &[c"survCameras", c"currentCamera"]),
+    (c"DeconSystem", &[c"LowerDoor", c"UpperDoor"]),
+    (c"OpenableDoor", &[c"get_IsOpen"]),
+    (c"Palette", &[c"PlayerColors", c"ShadowColors"]),
+    (c"GameData", &[c"Instance", c"AllPlayers"]),
+    (c"NetworkedPlayerInfo", &[c"get_Object", c"get_DefaultOutfit", c"Role", c"PlayerId", c"ClientId", c"Disconnected", c"IsDead", c"FriendCode", c"Puid"]),
+    (c"RoleBehaviour", &[c"TeamType"]),
+    (OUTFIT, &[c"ColorId", c"PlayerName", c"HatId", c"SkinId", c"VisorId"]),
+];
+/// Declared inside NetworkedPlayerInfo.
+const OUTFIT: &CStr = c"PlayerOutfit";
+/// The first bit of a length: what follows is the names of what is missing.
+const MISSING: u32 = 1 << 31;
+
+/// Look for all of it. None means that it is too early, or the length of a
+/// message about what is missing, or 0.
+pub unsafe fn check(to: *mut u8, room: usize) -> Option<usize> {
+    if !loaded() { return None; }
+    let mut m = Message { to, room: room.min(1000), length: 4 };
+    for (name, members) in NEEDED {
+        let found = if name == OUTFIT { class(c"", c"NetworkedPlayerInfo").and_then(|c| nested(c, name)) } else { class(c"", name) };
+        match found {
+            None => { let _ = m.name(&[name]); }
+            Some(found) => for member in members { if has(found, member) != Some(true) { let _ = m.name(&[name, c".", member]); } }
+        }
+    }
+    if m.length == 4 { return Some(0); }
+    to.cast::<u32>().write_unaligned((m.length as u32 - 4) | MISSING);
+    Some(m.length)
 }
 
 /// A Unity object that a class keeps in a static field.

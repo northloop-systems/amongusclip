@@ -48,6 +48,25 @@ pub unsafe fn class_in(assembly: &CStr, namespace: &CStr, name: &CStr) -> Option
         (!class.is_null()).then_some(class as usize)
     }).map(|class| class as Handle)
 }
+/// Whether the game's own code can be searched yet.
+pub unsafe fn loaded() -> bool { image(c"Assembly-CSharp.dll").is_some() }
+/// Whether a class still has a field, or a method without arguments.
+pub unsafe fn has(class: Handle, name: &CStr) -> Option<bool> {
+    let field = api!(c"il2cpp_class_get_field_from_name", Member)(class, name.as_ptr());
+    let method = api!(c"il2cpp_class_get_method_from_name", unsafe extern "C" fn(Handle, *const c_char, i32) -> Handle)(class, name.as_ptr(), 0);
+    Some(!field.is_null() || !method.is_null())
+}
+/// A class that is declared inside another one.
+pub unsafe fn nested(class: Handle, name: &CStr) -> Option<Handle> {
+    let next = api!(c"il2cpp_class_get_nested_types", unsafe extern "C" fn(Handle, *mut Handle) -> Handle);
+    let named = api!(c"il2cpp_class_get_name", unsafe extern "C" fn(Handle) -> *const c_char);
+    let mut at = ptr::null_mut();
+    loop {
+        let found = next(class, &mut at);
+        if found.is_null() { return None; }
+        if CStr::from_ptr(named(found)) == name { return Some(found); }
+    }
+}
 /// An assembly's classes. Going through all assemblies is slow, so the two that
 /// the patch needs are remembered; il2cpp never unloads them.
 unsafe fn image(assembly: &CStr) -> Option<Handle> {

@@ -40,5 +40,5 @@ impl Drop for Progress { fn drop(&mut self) { self.hide(); } }
 
 pub fn fail(text: &str) {
     eprintln!("{text}");
-    if graphical() { let _ = Command::new("zenity").args(["--error", "--no-markup", "--title=Among Us", "--text", text]).stderr(Stdio::null()).status(); }
+    if graphical() { let _ = Command::new("zenity").args(["--error", "--no-markup", "--title=Among Us", "--text", text]).stdin(Stdio::null()).stderr(Stdio::null()).status(); }
 }

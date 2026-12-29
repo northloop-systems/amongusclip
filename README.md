@@ -26,6 +26,7 @@ unchanged, with its own settings and voice server. You talk with everyone in the
 
 BetterCrewLink reads the match from the memory of the PC game. Here a small helper process with the same name holds
 a copy of what it looks for: players, positions, roles, doors and so on. It sends the voice server what it would send on a PC.
+If a game update changes something that voice chat needs, a message says so when the game starts.
 
 ## How it works
 
