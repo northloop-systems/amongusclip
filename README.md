@@ -8,6 +8,7 @@ runs it. The game is not part of this program. AmongUsClip is not made or endors
 
 Download `install.sh` and run `sh install.sh`. **Among Us** then appears in the applications menu.
 
+- Copy a lobby code by clicking it, and use Ctrl+C, Ctrl+X and Ctrl+V in text boxes. They take the whole text, since the game cannot select a part.
 - The game fills the window at any size and shape. A wide window shows more of the map to the sides.
 - Ctrl and `-`, `+` or `0` in a lobby or match change the size of the interface; it is remembered.
 - With Shift too, they change how much of the map shows. What is dark stays dark.
