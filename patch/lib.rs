@@ -59,6 +59,7 @@ pub unsafe extern "C" fn ddb_patch_frame() {
     if PRACTICE && practice().is_some() { PRACTICE = false; }
     if OPENING > 0 { let _ = focus_chat(); }
     if let Some(size) = WINDOW { if resize(size).is_some() { WINDOW = None; } }
+    let _ = leave();
     scale::tasks();
     if FRAME % 10 == 0 { let _ = scale::view(); let _ = scale::apply(false); }
     if FRAME % 30 != 0 { return; }
@@ -231,6 +232,8 @@ unsafe fn select() -> Option<()> {
     log(c"desktop controls selected");
     Some(())
 }
+/// ActiveInputManager.InputType, for the keyboard too.
+const MOUSE: i32 = 1;
 /// Each change between mouse and keyboard makes the game believe for a moment
 /// that a gamepad is in use, and its menus ignore the keys of that moment: the
 /// first Escape after moving the mouse did nothing. Without that notice the
@@ -238,7 +241,6 @@ unsafe fn select() -> Option<()> {
 unsafe fn listen() -> Option<()> {
     /// The object that gets the notices, once done. The game may replace it.
     static mut DONE: u32 = 0;
-    const KEYBOARD: i32 = 1; // ActiveInputManager.InputType, for the mouse too
     if kept(DONE).is_some() { return None; }
     let kind = class(c"", c"ActiveInputManager")?;
     let input = find(kind, |m| enabled(m))?;
@@ -246,11 +248,21 @@ unsafe fn listen() -> Option<()> {
     let devices = *field(*field(menus, c"player")?.cast::<Handle>(), c"controllers")?.cast::<Handle>();
     call(class_of(devices)?, devices, c"ClearLastActiveControllerChangedDelegates")?;
     // It starts out expecting touch.
-    set_static(kind, c"currentControlType", KEYBOARD)?;
+    set_static(kind, c"currentControlType", MOUSE)?;
     if DONE != 0 { release(DONE); }
     DONE = keep(input)?;
     log(c"listening to the keyboard");
     Some(())
+}
+/// Notice that the mouse has left a button. The Android build only checks that
+/// for a gamepad. The button would stay the chosen one, and nothing further
+/// back could be: after a click on a tab of the cosmetics, no item could.
+unsafe fn leave() -> Option<()> {
+    static mut BUTTONS: scale::Only = scale::Only::new(c"PassiveButtonManager");
+    if static_field::<i32>(class(c"", c"ActiveInputManager")?, c"currentControlType")? != MOUSE { return None; }
+    let buttons = (*ptr::addr_of_mut!(BUTTONS)).get()?;
+    alive(*field(buttons, c"currentOver")?.cast::<Handle>())?;
+    call(class_of(buttons)?, buttons, c"HandleMouseOut").map(|_| ())
 }
 /// Let the menu start without Google Play's shop, which does not exist here. The
 /// game would ask for it, fail, and never finish starting the menu: its shop and

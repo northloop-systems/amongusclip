@@ -75,10 +75,10 @@ unsafe fn system(call: usize, [a, b, c, d]: [usize; 4]) -> isize {
 
 /// The live object of a class of which the game has one. Searching for it takes
 /// milliseconds, so it is kept.
-struct Only { name: &'static CStr, handle: u32 }
+pub struct Only { name: &'static CStr, handle: u32 }
 impl Only {
-    const fn new(name: &'static CStr) -> Self { Self { name, handle: 0 } }
-    unsafe fn get(&mut self) -> Option<Handle> {
+    pub const fn new(name: &'static CStr) -> Self { Self { name, handle: 0 } }
+    pub unsafe fn get(&mut self) -> Option<Handle> {
         if let Some(object) = kept(self.handle) { return enabled(object)?.then_some(object); }
         if self.handle != 0 { release(self.handle); self.handle = 0; }
         let object = find(class(c"", self.name)?, |o| enabled(o))?;
@@ -354,7 +354,13 @@ pub unsafe fn apply(mut resized: bool) -> Option<()> {
         if within(tasks)? { return if resized { measure(button, camera) } else { None }; }
         measure(button, if within(chat)? { plain } else { room })
     })?;
-    // A task's window hangs on the real camera, but keeps its size.
-    if let Some(task) = shown(c"Minigame") { each_in(task, buttons, |button| measure(button, plain))?; }
+    // The windows of tasks, cosmetics and the lobby's settings hang on the real
+    // camera, next to the interface, but keep their size.
+    let inside = get(hud, c"get_transform")?;
+    let camera = get(alive(*field(hud, c"PlayerCam")?.cast::<Handle>())?, c"get_transform")?;
+    for mut i in 0..read::<i32>(camera, c"get_childCount")? {
+        let window = call_with(class_of(camera)?, camera, c"GetChild", &[ptr::from_mut(&mut i).cast()])?;
+        if window != inside { each_in(window, buttons, |button| measure(button, plain)); }
+    }
     Some(())
 }
