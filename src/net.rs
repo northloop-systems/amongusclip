@@ -93,3 +93,6 @@ fn attempt(url: &str, path: &Path, have: u64, limit: u64, progress: &mut Progres
     file.sync_all()?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

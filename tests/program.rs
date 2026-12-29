@@ -1,0 +1,156 @@
+//! Runs the whole program with a stand-in for DroidBridge, without a network,
+//! a window, or the user's own files.
+use std::{fs, os::unix::fs::PermissionsExt, path::{Path, PathBuf}, process::{Command, Output}};
+
+/// Installs a "package" that is a text file with a version code and name. The
+/// file `end` next to its folder `bin` says how the game ends.
+const DROIDBRIDGE: &str = r#"#!/bin/sh
+here=$(dirname "$0")/..
+case $1 in
+unpack)
+    read -r code name signer < "$2"; mkdir "$3" || exit 1
+    printf 'package=com.innersloth.spacemafia\nversion_code=%s\nversion=%s\nsigner=%s\n' "$code" "$name" "$signer"
+    printf 'split=split_UnityDataAssetPack.apk\nsplit=split_config.arm64_v8a.apk\n';;
+patch) cp -r "$2" "$3";;
+prepare) [ ! -e "$here/broken" ] || { echo "droidbridge: no good" >&2; exit 1; }; echo step; mkdir "$3";;
+run)
+    echo "$*" >> "$here/ran"; game=$2
+    while [ $# -gt 0 ]; do [ "$1" != --log ] || echo "log of $game" > "$2"; shift; done
+    exit "$(cat "$here/end" 2>/dev/null || echo 0)";;
+esac
+"#;
+const SIGNER: &str = "67a4df80b1d9a488ffdb100754841fd83f909c7c73df16e2468cec75ab81c58a";
+
+struct Home(PathBuf);
+impl Home {
+    fn new(name: &str) -> Self {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+    fn data(&self) -> PathBuf { self.0.join(".local/share/amongusclip") }
+    fn runtime(&self, version: &str) -> PathBuf {
+        let dir = self.data().join("runtime").join(version.replace('.', "-"));
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        fs::write(dir.join("version"), version).unwrap();
+        fs::write(dir.join("bin/droidbridge"), DROIDBRIDGE).unwrap();
+        fs::set_permissions(dir.join("bin/droidbridge"), fs::Permissions::from_mode(0o755)).unwrap();
+        dir
+    }
+    fn package(&self, code: u32, signer: &str) -> String {
+        let path = self.0.join(format!("{code}.xapk"));
+        fs::write(&path, format!("{code} 2026.1.{code} {signer}\n")).unwrap();
+        path.to_str().unwrap().into()
+    }
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_amongusclip")).args(args).env("HOME", &self.0).env("AMONGUSCLIP_HIDDEN", "1")
+            .env_remove("XDG_DATA_HOME").env_remove("XDG_CONFIG_HOME").env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").output().unwrap()
+    }
+    fn good(&self, args: &[&str]) -> String {
+        let done = self.run(args);
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        String::from_utf8(done.stdout).unwrap()
+    }
+    fn bad(&self, args: &[&str]) -> String {
+        let done = self.run(args);
+        assert_eq!(done.status.code(), Some(1));
+        String::from_utf8(done.stderr).unwrap()
+    }
+}
+impl Drop for Home { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+
+#[test]
+fn it_tells_about_itself() {
+    let home = Home::new("about");
+    assert_eq!(home.good(&["--version"]), format!("AmongUsClip {}\n", env!("CARGO_PKG_VERSION")));
+    assert!(home.good(&["--help"]).starts_with("Usage: amongusclip"));
+    assert!(home.good(&["--licenses"]).contains("MIT"));
+    assert!(home.bad(&["--fly"]).contains("Unknown option --fly"));
+    assert!(home.bad(&["--no-update", "--source", "http://example.com"]).contains("https://"));
+}
+
+#[test]
+fn a_package_is_installed_and_played() {
+    let home = Home::new("play");
+    let runtime = home.runtime("1.0.0");
+    let package = home.package(7, SIGNER);
+    home.good(&["--no-update", "--practice", "--size", "800x600", "--file", &package]);
+    let ran = fs::read_to_string(runtime.join("ran")).unwrap();
+    for part in ["--size 800x600", "--option practice", "amongusclip/save-practice"] { assert!(ran.contains(part), "{ran}"); }
+    assert!(!ran.contains("--host") && !ran.contains("--google"));
+    assert!(home.data().join("last.log").exists() && !home.data().join("last-crash.log").exists());
+    assert!(home.good(&["--version"]).ends_with("DroidBridge 1.0.0\nAmong Us 2026.1.7\n"));
+    // It is there now, so the file is not needed again.
+    home.good(&["--no-update", "--practice"]);
+    assert_eq!(fs::read_to_string(runtime.join("ran")).unwrap().lines().count(), 2);
+}
+
+#[test]
+fn a_package_of_someone_else_is_not_installed() {
+    let home = Home::new("fake");
+    home.runtime("1.0.0");
+    let package = home.package(7, "00");
+    assert!(home.bad(&["--no-update", "--practice", "--file", &package]).contains("not signed by Innersloth"));
+    assert_eq!(fs::read_dir(home.data().join("games")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_new_droidbridge_that_crashes_is_put_aside() {
+    let home = Home::new("older");
+    let (old, new) = (home.runtime("1.0.0"), home.runtime("1.1.0"));
+    fs::write(new.join("end"), "3").unwrap();
+    let package = home.package(7, SIGNER);
+    home.good(&["--no-update", "--practice", "--file", &package]);
+    assert!(new.join("rejected").exists() && old.join("ran").exists());
+    assert!(home.data().join("last-crash.log").exists());
+}
+
+#[test]
+fn a_new_game_that_crashes_is_put_aside() {
+    let home = Home::new("game");
+    let runtime = home.runtime("1.0.0");
+    let (first, second) = (home.package(7, SIGNER), home.package(8, SIGNER));
+    home.good(&["--no-update", "--practice", "--file", &first]);
+    // As after a minute of playing.
+    fs::write(home.data().join("games/7/1-0-0/played"), "").unwrap();
+    fs::write(runtime.join("end"), "3").unwrap();
+    let error = home.bad(&["--no-update", "--practice", "--file", &second]);
+    assert!(error.contains("Among Us 2026.1.8 does not start") && error.contains("Among Us stopped unexpectedly"), "{error}");
+    let last = fs::read_to_string(runtime.join("ran")).unwrap();
+    assert!(last.lines().last().unwrap().contains("/games/7/"));
+}
+
+#[test]
+fn a_game_that_cannot_be_prepared_is_reported() {
+    let home = Home::new("broken");
+    let runtime = home.runtime("1.0.0");
+    fs::write(runtime.join("broken"), "").unwrap();
+    let package = home.package(7, SIGNER);
+    assert!(home.bad(&["--no-update", "--practice", "--file", &package]).contains("could not be prepared: no good"));
+    assert!(!home.data().join("games/7/new.part").exists());
+}
+
+#[test]
+fn installing_and_removing_leaves_only_the_saves() {
+    let home = Home::new("install");
+    home.runtime("1.0.0");
+    let package = home.package(7, SIGNER);
+    home.good(&["--no-update", "--install", "--file", &package]);
+    let (entry, program) = (home.0.join(".local/share/applications/amongusclip.desktop"), home.0.join(".local/bin/amongusclip"));
+    assert!(fs::read_to_string(&entry).unwrap().contains(&format!("Exec=\"{}\" --practice", program.display())));
+    assert!(program.exists());
+    home.good(&["--no-update", "--practice"]);
+    home.good(&["--uninstall"]);
+    assert!(!entry.exists() && !program.exists() && !home.data().join("games").exists() && !home.data().join("runtime").exists());
+    assert!(home.data().join("save-practice").exists());
+}
+
+#[test]
+fn only_one_copy_runs_at_a_time() {
+    let home = Home::new("twice");
+    fs::create_dir_all(home.data()).unwrap();
+    let lock = fs::File::create(home.data().join("lock")).unwrap();
+    lock.lock().unwrap();
+    assert!(home.bad(&["--no-update"]).contains("already running"));
+}

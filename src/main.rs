@@ -53,9 +53,8 @@ fn size(text: String) -> Option<String> {
     fits.then_some(text)
 }
 
-fn parse() -> Result<Options> {
+fn parse(mut args: impl Iterator<Item = String>) -> Result<Options> {
     let mut options = Options { practice: false, voice: false, size: "1280x720".into(), file: None, source: None, look: true, login: false, logout: false, install: false, uninstall: false };
-    let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value"));
         match arg.as_str() {
@@ -84,7 +83,7 @@ fn parse() -> Result<Options> {
 }
 
 fn start() -> Result<()> {
-    let options = parse()?;
+    let options = parse(env::args().skip(1))?;
     if options.logout {
         google::forget()?;
         println!("Forgotten here. Remove the device at https://myaccount.google.com/device-activity too.");
@@ -171,3 +170,6 @@ fn main() {
     } else if env::args_os().nth(1).is_some_and(|a| a == voice::STAND_IN) { voice::stand_in() } else { start() };
     if let Err(error) = result { progress::fail(&error.to_string()); std::process::exit(1); }
 }
+
+#[cfg(test)]
+mod tests;

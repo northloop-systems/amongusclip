@@ -50,6 +50,9 @@ Look through a log before you share it: it can contain things about your account
 
     rustup target add aarch64-linux-android
     cargo build --release
+    cargo test
+
+The tests are in `tests` and in a `tests.rs` next to each part. They use neither the network nor your own files.
 
 `release.sh` publishes the version in `Cargo.toml`. It needs the release key in
 `~/.config/amongusclip/release.pem`. Installed copies accept updates signed with

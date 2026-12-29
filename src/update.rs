@@ -91,25 +91,4 @@ pub fn program(data: &Path, lock: &fs::File, progress: &mut Progress) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use ed25519_dalek::{Signer, SigningKey};
-
-    #[test]
-    fn only_signed_feeds_count() {
-        let key = SigningKey::from_bytes(&[7; 32]);
-        let public = hex(key.verifying_key().as_bytes());
-        let feed = r#"{"version":"1.2.3","url":"https://x/y","sha256":"00"}"#;
-        let signature = hex(&key.sign(feed.as_bytes()).to_bytes());
-        assert_eq!(release(feed, &signature, &public).unwrap().version, "1.2.3");
-        assert!(release(&feed.replace("1.2.3", "1.2.4"), &signature, &public).is_err());
-        assert!(release(feed, &signature, &hex(SigningKey::from_bytes(&[8; 32]).verifying_key().as_bytes())).is_err());
-    }
-
-    #[test]
-    fn versions_compare_by_number() {
-        assert!(version("2026.12.1") > version("2026.9.30"));
-        assert!(version("0.10.0") > version("0.9.9"));
-        assert_eq!(version("1.x"), None);
-    }
-}
+mod tests;

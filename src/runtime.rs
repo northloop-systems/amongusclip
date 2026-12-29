@@ -54,3 +54,6 @@ pub fn ensure(data: &Path, look: bool, progress: &mut Progress) -> Result<Runtim
     }
     installed(data).into_iter().next().ok_or("DroidBridge is not installed.".into())
 }
+
+#[cfg(test)]
+mod tests;

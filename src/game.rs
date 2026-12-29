@@ -163,22 +163,4 @@ pub fn tidy(data: &Path, ready: &Ready, runtime: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn file_patches_are_only_for_their_version() {
-        let all: [FilePatch; 3] = [(1, "a", b"x"), (1, "b", b"y"), (2, "a", b"x")];
-        let ids: Vec<_> = [&all[..], &all[1..], &all[..1]].iter().map(|a| patches(a, 1).1).collect();
-        assert_eq!(patches(&all, 1).0.len(), 2);
-        assert!(ids[0] != ids[1] && ids[0] != ids[2] && ids[1] != ids[2]);
-        assert_eq!(patches(&all, 3), (vec![], String::new()));
-    }
-
-    #[test]
-    fn reads_versions_from_file_names() {
-        assert_eq!(offered("Among+Us_2026.12.1_APKPure.xapk"), Some("2026.12.1"));
-        assert_eq!(offered("com.innersloth.spacemafia_2026.12.1-7794_1arch.apkm"), Some("2026.12.1"));
-        assert_eq!(offered("game.xapk"), None);
-    }
-}
+mod tests;
