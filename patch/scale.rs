@@ -304,11 +304,30 @@ pub unsafe fn menu() -> Option<()> {
     Some(())
 }
 
+/// The friends button and its windows outlive the interface: the game takes them
+/// out before a lobby ends, and puts them into the next one's. They keep how large
+/// they look then, so without this they would shrink again in every lobby.
+unsafe fn friends() -> Option<()> {
+    static mut FRIENDS: Only = Only::new(c"FriendsListManager");
+    static mut INSIDE: [Handle; 3] = [ptr::null_mut(); 3];
+    let owner = FRIENDS.get()?;
+    let parts = [(c"FriendsListButton", c"FriendsListButtonPrefab"), (c"Ui", c"UiPrefab"), (c"ConfirmationScreen", c"ConfirmationScreenPrefab")];
+    for (i, (part_name, original)) in parts.into_iter().enumerate() {
+        let Some(place) = part(owner, part_name) else { continue };
+        let inside = get(place, c"get_parent").unwrap_or(ptr::null_mut());
+        if inside == INSIDE[i] { continue; }
+        INSIDE[i] = inside;
+        set(place, c"set_localScale", read::<[f32; 3]>(part(owner, original)?, c"get_localScale")?)?;
+    }
+    Some(())
+}
+
 /// Bring the whole interface to the chosen size. The game adds parts all the
 /// time, so this runs often. Call between frames.
 pub unsafe fn apply(mut resized: bool) -> Option<()> {
     if !LOADED { LOADED = true; let _ = store(false); CHANGED = PERCENT != 100; }
     if !CHANGED { return None; }
+    let _ = friends();
     let hud = HUD.get()?;
     let eye = alive(*field(hud, c"UICamera")?.cast::<Handle>())?;
     let real = read::<f32>(eye, c"get_orthographicSize")?;
