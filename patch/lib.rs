@@ -54,6 +54,7 @@ pub unsafe extern "C" fn ddb_patch_frame() {
     FRAME += 1;
     if !READY { READY = !export(c"il2cpp_init").is_null(); }
     if !READY { return; }
+    let _ = store();
     if OFFLINE && offline().is_some() { OFFLINE = false; log(c"playing offline"); }
     if PRACTICE && practice().is_some() { PRACTICE = false; }
     if OPENING > 0 { let _ = focus_chat(); }
@@ -249,6 +250,21 @@ unsafe fn listen() -> Option<()> {
     if DONE != 0 { release(DONE); }
     DONE = keep(input)?;
     log(c"listening to the keyboard");
+    Some(())
+}
+/// Let the menu start without Google Play's shop, which does not exist here. The
+/// game would ask for it, fail, and never finish starting the menu: its shop and
+/// inventory buttons then ignore clicks. Say that it has asked already, as the
+/// game does itself when Google Play refuses. Only buying stars needs the shop.
+unsafe fn store() -> Option<()> {
+    /// The object that has been told. The game may replace it.
+    static mut DONE: u32 = 0;
+    if kept(DONE).is_some() { return None; }
+    let store = find(class(c"", c"StoreManager")?, |s| enabled(s))?;
+    *field(store, c"FinishedInitializationFlow")? = 1;
+    if DONE != 0 { release(DONE); }
+    DONE = keep(store)?;
+    log(c"starting without Google Play's shop");
     Some(())
 }
 /// Play without an account. Without internet the game would still try to sign in
