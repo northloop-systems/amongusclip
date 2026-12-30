@@ -201,8 +201,9 @@ unsafe fn open_chat() -> Option<()> {
     let chat = find(kind, |c| enabled(c))?;
     enabled(alive(*field(chat, c"chatButton")?.cast::<Handle>())?).filter(|on| *on)?;
     is(chat, c"get_IsClosedOrClosing").filter(|closed| *closed)?;
-    // Tasks, the lobby's laptop and the settings menu cover the button.
-    if alive(static_field::<usize>(class(c"", c"Minigame")?, c"Instance")? as Handle).is_some() { return None; }
+    // Tasks, the lobby's laptop and the settings menu cover the button. The menu
+    // for haunting does not, though the game keeps it as a task.
+    if scale::tasking() { return None; }
     if find(class(c"", c"OptionsMenuBehaviour")?, |m| enabled(m)).is_some() { return None; }
     call(kind, chat, c"Toggle")?;
     OPENING = 60;

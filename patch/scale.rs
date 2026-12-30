@@ -91,7 +91,7 @@ static mut STAMPER: Only = Only::new(c"ModManager");
 unsafe fn shown(name: &CStr) -> Option<Handle> { alive(static_field::<usize>(class(c"", name)?, c"Instance")? as Handle) }
 
 /// Whether a task's window is open. The menu for haunting is none.
-unsafe fn tasking() -> bool {
+pub unsafe fn tasking() -> bool {
     shown(c"Minigame").is_some_and(|window| class_of(window) != class(c"", c"HauntMenuMinigame"))
 }
 /// Show more of the map behind a task's window, which itself needs the game's own
