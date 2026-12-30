@@ -1,13 +1,17 @@
 //! AmongUsClip's changes to Among Us: PC keyboard controls, chat keys, the
-//! interface's size, the mod stamp and the practice start. DroidBridge loads this into the running game;
+//! interface's size, the mod stamp, the practice start and plugins. DroidBridge loads this into the running game;
 //! the game's files stay as Innersloth signed them. The interface is described
 //! in DroidBridge's docs/patches.md. All calls come from Unity's main thread,
 //! between frames.
 #![no_std]
 #![no_builtins]
 #![allow(clippy::missing_safety_doc)]
+mod arm;
+mod hook;
 mod il2cpp;
+mod maps;
 mod memory;
+mod plugins;
 mod scale;
 mod state;
 
@@ -62,6 +66,7 @@ pub unsafe extern "C" fn ddb_patch_frame() {
     let _ = leave();
     let _ = wheel();
     scale::tasks();
+    plugins::frame(FRAME);
     if FRAME % 10 == 0 { let _ = scale::view(); let _ = scale::apply(false); }
     if FRAME % 30 != 0 { return; }
     if !SELECTED { SELECTED = select().is_some(); }
@@ -75,7 +80,7 @@ pub unsafe extern "C" fn ddb_patch_frame() {
 pub unsafe extern "C" fn ddb_patch_key(code: i32, meta: i32, typing: i32) -> i32 {
     const T: i32 = 48;
     const ESCAPE: i32 = 111;
-    if scale::key(code, meta) { return 1; }
+    if plugins::key(code, meta, typing) || scale::key(code, meta) { return 1; }
     match code {
         // Escape closes the chat at once, even from its text box.
         ESCAPE => return i32::from(close_chat().is_some()),

@@ -64,14 +64,17 @@ pub struct Session<'a> { pub runtime: &'a Path, pub game: &'a Path, pub data: &'
 pub enum End { Closed, Crashed }
 
 impl Session<'_> {
-    pub fn play(&self) -> Result<End> {
+    pub fn save(&self) -> Result<PathBuf> {
         let save = self.data.join(if self.practice { "save-practice" } else { "save" });
         crate::private_dir(&save)?;
+        Ok(save)
+    }
+    pub fn play(&self, save: &Path) -> Result<End> {
         let (patch, token) = (self.data.join("patch.so"), self.data.join("sign-in"));
         fs::write(&patch, PATCH)?;
         let _ = fs::remove_file(&token);
         let mut command = command(self.runtime, "run");
-        command.arg(self.game).args(["--title", "Among Us", "--size", self.size]).arg("--save").arg(&save).arg("--patch").arg(&patch).arg("--log").arg(self.log)
+        command.arg(self.game).args(["--title", "Among Us", "--size", self.size]).arg("--save").arg(save).arg("--patch").arg(&patch).arg("--log").arg(self.log)
             // The game's own activity only adds Epic's library, which the engine loads itself.
             .args(["--activity", "com.unity3d.player.UnityPlayerActivity", "--skip-library", "EOSSDK"]);
         if self.practice { command.args(["--option", "practice"]); }

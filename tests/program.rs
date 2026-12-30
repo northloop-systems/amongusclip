@@ -11,7 +11,7 @@ unpack)
     read -r code name signer < "$2"; mkdir "$3" || exit 1
     printf 'package=com.innersloth.spacemafia\nversion_code=%s\nversion=%s\nsigner=%s\n' "$code" "$name" "$signer"
     printf 'split=split_UnityDataAssetPack.apk\nsplit=split_config.arm64_v8a.apk\n';;
-patch) cp -r "$2" "$3";;
+patch) echo "$*" >> "$here/patched"; [ ! -e "$here/unpatchable" ] || { echo "droidbridge: it does not fit" >&2; exit 1; }; mkdir "$3";;
 prepare) [ ! -e "$here/broken" ] || { echo "droidbridge: no good" >&2; exit 1; }; echo step; mkdir "$3";;
 run)
     echo "$*" >> "$here/ran"; game=$2
@@ -119,6 +119,63 @@ fn a_new_game_that_crashes_is_put_aside() {
     assert!(error.contains("Among Us 2026.1.8 does not start") && error.contains("Among Us stopped unexpectedly"), "{error}");
     let last = fs::read_to_string(runtime.join("ran")).unwrap();
     assert!(last.lines().last().unwrap().contains("/games/7/"));
+}
+
+#[test]
+fn plugins_are_listed_and_blamed_for_crashes() {
+    let home = Home::new("plugins");
+    let (old, new) = (home.runtime("1.0.0"), home.runtime("1.1.0"));
+    assert!(home.good(&["--plugins"]).ends_with("plugins:\n  none\n"));
+    let plugin = home.data().join("plugins/hello");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(plugin.join("plugin.txt"), "name=Hello\nversion=1.0\nauthor=Me\napi=1\n").unwrap();
+    assert!(home.good(&["--plugins"]).contains("hello (Hello 1.0 by Me): not usable: it has neither a plugin.so nor a .ddbpatch file"));
+    fs::write(plugin.join("plugin.so"), b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x03\0\xb7\0").unwrap();
+    assert!(home.good(&["--plugins"]).ends_with("hello (Hello 1.0 by Me): on\n"));
+
+    let package = home.package(7, SIGNER);
+    fs::write(new.join("end"), "3").unwrap();
+    let error = home.bad(&["--no-update", "--practice", "--file", &package]);
+    assert!(error.contains("One of your plugins may be the reason"), "{error}");
+    assert!(!new.join("rejected").exists() && !old.join("ran").exists());
+    // Without them it is the fault of the new DroidBridge.
+    home.good(&["--no-update", "--practice", "--no-plugins"]);
+    assert!(new.join("rejected").exists() && old.join("ran").exists());
+
+    home.good(&["--plugin-off", "hello"]);
+    assert!(home.good(&["--plugins"]).ends_with(": off\n"));
+    assert!(home.bad(&["--plugin-on", "bye"]).contains("There is no plugin bye"));
+}
+
+#[test]
+fn plugins_change_the_games_files() {
+    let home = Home::new("plugin-files");
+    let runtime = home.runtime("1.0.0");
+    let plugin = home.data().join("plugins/files");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(plugin.join("plugin.txt"), "api=1\n").unwrap();
+    let mut patch = zip::ZipWriter::new(fs::File::create(plugin.join("a.ddbpatch")).unwrap());
+    patch.start_file("patch", zip::write::SimpleFileOptions::default()).unwrap();
+    std::io::Write::write_all(&mut patch, b"version_code=7\nadd 00 base.apk/x\n").unwrap();
+    patch.finish().unwrap();
+
+    let package = home.package(7, SIGNER);
+    let copies = || fs::read_dir(home.data().join("games/7")).unwrap().flatten().filter(|entry| entry.path().is_dir()).map(|entry| entry.file_name().into_string().unwrap()).collect::<Vec<_>>();
+    // If it does not work, the game is played as it is.
+    fs::write(runtime.join("unpatchable"), "").unwrap();
+    let done = home.run(&["--no-update", "--practice", "--file", &package]);
+    assert!(done.status.success() && String::from_utf8_lossy(&done.stderr).contains("is not used: Among Us 2026.1.7 could not be prepared: it does not fit"));
+    assert_eq!(copies(), ["1-0-0"]);
+
+    fs::remove_file(runtime.join("unpatchable")).unwrap();
+    home.good(&["--no-update", "--practice"]);
+    let last = |what: &str| fs::read_to_string(runtime.join(what)).unwrap().lines().last().unwrap().to_string();
+    assert!(last("patched").ends_with("/000-files.ddbpatch"), "{}", last("patched"));
+    assert!(last("ran").contains("/games/7/1-0-0-"), "{}", last("ran"));
+    assert_eq!(copies().len(), 2);
+    assert!(home.good(&["--plugin-off", "files"]).contains("needs a new start of the game"));
+    home.good(&["--no-update", "--practice"]);
+    assert!(last("ran").contains("/games/7/1-0-0/") || last("ran").contains("/games/7/1-0-0 "));
 }
 
 #[test]

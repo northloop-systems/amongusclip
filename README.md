@@ -15,9 +15,16 @@ Download `install.sh` and run `sh install.sh`. **Among Us** then appears in the 
 - **Play with voice chat** in the menu entry's right-click menu, or `amongusclip --voice`, also starts [BetterCrewLink](#voice-chat).
 - `amongusclip --help` lists the options, such as `--practice` for an offline match.
 - New versions of Among Us, DroidBridge and this program are installed when you start it.
-- `sh install.sh --uninstall` removes everything except your saves.
+- `sh install.sh --uninstall` removes everything except your saves and plugins.
 - Without internet you can still play locally and practise.
 - In the game: T opens the chat, Escape closes it, WASD also works in vents.
+
+## Plugins
+
+Put a plugin's folder into `~/.local/share/amongusclip/plugins`, and it is loaded into the game, even while that runs.
+Plugins can hook the game's methods, and change any of its files: Java code, native code, assets and the rest.
+`amongusclip --plugins` lists them. A plugin can do everything that the game can, so only use those from people you trust.
+[docs/plugins.md](docs/plugins.md) says how to use and write them, and [examples/hello](examples/hello) is one.
 
 ## Voice chat
 
@@ -35,10 +42,11 @@ If a game update changes something that voice chat needs, a message says so when
 
 | Place | Contents |
 | --- | --- |
-| `patch` | changes to the running game: keyboard controls, chat keys, interface size, map view, the mod stamp, practice and offline start, what voice chat needs to know |
+| `patch` | changes to the running game: keyboard controls, chat keys, interface size, map view, the mod stamp, practice and offline start, what voice chat needs to know, and loading plugins with their hooks |
 | `patches` | changes to the game's files, if there are any |
 | `src/bridge.rs` | how DroidBridge is started for the game: its signer, servers and patch |
 | `src/voice.rs` | the helper process for BetterCrewLink, and its download |
+| `src/plugins.rs` | which plugins the game gets, their file patches, and its copies of them |
 | `src/google.rs` | the optional, unofficial Google sign-in |
 | `src/game.rs`, `src/runtime.rs`, `src/update.rs` | downloads and updates of the game, DroidBridge and this program |
 

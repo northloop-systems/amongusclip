@@ -1,6 +1,6 @@
 //! The Among Us package: where it comes from, whether it is genuine, and the
 //! prepared copies of it.
-use crate::{bridge, net, private_dir, progress::Progress, update::version, Result};
+use crate::{bridge, net, plugins, private_dir, progress::Progress, update::version, Result};
 use sha2::{Digest, Sha256};
 use std::{fs, io::{self, Read}, path::{Path, PathBuf}, time::Duration};
 
@@ -9,7 +9,7 @@ const LARGEST: u64 = 1700 << 20;
 
 /// games/CODE holds the APKs and `name`; games/CODE/RUNTIME is prepared from them.
 pub struct Game { pub code: u64, pub name: String, dir: PathBuf }
-pub struct Ready { pub name: String, pub apks: PathBuf, pub prepared: PathBuf }
+pub struct Ready { pub code: u64, pub name: String, pub apks: PathBuf, pub prepared: PathBuf, /** What plugins changed in it. */ pub applied: Vec<plugins::Applied> }
 
 impl Ready {
     /// Whether this copy has been played before.
@@ -56,17 +56,28 @@ fn icon(apks: &Path) -> Result<Vec<u8>> {
 }
 
 type FilePatch = (u64, &'static str, &'static [u8]);
-/// The file patches for a version, and what tells copies made with them apart.
-fn patches(all: &[FilePatch], code: u64) -> (Vec<FilePatch>, String) {
-    let mine: Vec<_> = all.iter().copied().filter(|p| p.0 == code).collect();
-    let mut sum = Sha256::new();
-    for (_, _, data) in &mine { sum.update(Sha256::digest(data)); }
-    let id = if mine.is_empty() { String::new() } else { format!("-{}", &format!("{:x}", sum.finalize())[..16]) };
-    (mine, id)
+/// What tells copies apart that were made with different file patches.
+fn identity<'a>(patches: impl Iterator<Item = &'a [u8]>) -> String {
+    let (mut sum, mut any) = (Sha256::new(), false);
+    for data in patches { sum.update(Sha256::digest(data)); any = true; }
+    if any { format!("-{}", &format!("{:x}", sum.finalize())[..16]) } else { String::new() }
 }
+/// AmongUsClip's own file patches for a version.
+fn own(all: &[FilePatch], code: u64) -> Vec<(String, Vec<u8>)> { all.iter().filter(|p| p.0 == code).map(|(_, name, data)| (name.to_string(), data.to_vec())).collect() }
 
-fn prepare(game: &Game, runtime: &Path, progress: &mut Progress) -> Result<Ready> {
-    let (patches, id) = patches(bridge::FILE_PATCHES, game.code);
+/// With what the plugins change, if they should and that works.
+fn prepare(data: &Path, game: &Game, runtime: &Path, plugins: bool, progress: &mut Progress) -> Result<Ready> {
+    if plugins {
+        let changes = plugins::patches(data, Some((game.code, &game.name))).and_then(|changes| if changes.is_empty() { Ok(None) } else { make(game, runtime, changes, progress).map(Some) });
+        match changes { Ok(None) => {} Ok(Some(ready)) => return Ok(ready), Err(error) => eprintln!("What the plugins change in the game's files is not used: {error}") }
+    }
+    make(game, runtime, Vec::new(), progress)
+}
+fn make(game: &Game, runtime: &Path, changes: Vec<(plugins::Applied, Vec<u8>)>, progress: &mut Progress) -> Result<Ready> {
+    let (applied, more): (Vec<_>, Vec<_>) = changes.into_iter().unzip();
+    let mut patches = own(bridge::FILE_PATCHES, game.code);
+    patches.extend(applied.iter().zip(more).enumerate().map(|(i, (applied, content))| (format!("{i:03}-{}", applied.id), content)));
+    let id = identity(patches.iter().map(|patch| &patch.1[..]));
     let mut prepared = runtime.file_name().ok_or("no runtime")?.to_os_string();
     prepared.push(id);
     let prepared = game.dir.join(prepared);
@@ -82,7 +93,7 @@ fn prepare(game: &Game, runtime: &Path, progress: &mut Progress) -> Result<Ready
             progress.say("Patching the game");
             private_dir(&files)?;
             let mut paths = Vec::new();
-            for (_, name, data) in &patches {
+            for (name, data) in &patches {
                 let path = files.join(format!("{name}.ddbpatch"));
                 fs::write(&path, data)?;
                 paths.push(path);
@@ -94,7 +105,7 @@ fn prepare(game: &Game, runtime: &Path, progress: &mut Progress) -> Result<Ready
         fs::rename(&partial, &prepared)?;
         clear()?;
     }
-    Ok(Ready { name: game.name.clone(), apks: game.dir.clone(), prepared })
+    Ok(Ready { code: game.code, name: game.name.clone(), apks: game.dir.clone(), prepared, applied })
 }
 
 /// Download the source's version if it is newer than `have`.
@@ -122,9 +133,9 @@ fn download(data: &Path, runtime: &Path, have: Option<&Game>, progress: &mut Pro
 }
 
 /// A game that is ready to run: the newest one that works.
-pub fn ensure(data: &Path, runtime: &Path, file: Option<&Path>, look: bool, progress: &mut Progress) -> Result<Ready> {
+pub fn ensure(data: &Path, runtime: &Path, file: Option<&Path>, look: bool, plugins: bool, progress: &mut Progress) -> Result<Ready> {
     private_dir(&data.join("games"))?;
-    if let Some(file) = file { return prepare(&install(data, runtime, file, progress)?, runtime, progress); }
+    if let Some(file) = file { return prepare(data, &install(data, runtime, file, progress)?, runtime, plugins, progress); }
     let games = installed(data);
     if look || games.is_empty() {
         progress.say("Looking for a new Among Us");
@@ -136,7 +147,7 @@ pub fn ensure(data: &Path, runtime: &Path, file: Option<&Path>, look: bool, prog
     }
     let mut problem = None;
     for game in installed(data) {
-        match prepare(&game, runtime, progress) {
+        match prepare(data, &game, runtime, plugins, progress) {
             Ok(ready) => {
                 if let Some(problem) = problem { eprintln!("{problem}\nUsing {} for now.", ready.name); }
                 if let Ok(icon) = icon(&ready.apks) { fs::write(data.join("icon.png"), icon)?; }

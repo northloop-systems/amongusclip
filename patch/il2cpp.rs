@@ -32,21 +32,28 @@ const CLASS: usize = 101;
 pub unsafe fn field(object: Handle, name: &CStr) -> Option<*mut u8> {
     if object.is_null() { return None; }
     let class = api!(c"il2cpp_object_get_class", Get)(object);
-    let offset = remember(class, name, FIELD, || {
-        let field = api!(c"il2cpp_class_get_field_from_name", Member)(class, name.as_ptr());
-        if field.is_null() { return None; }
-        Some(api!(c"il2cpp_field_get_offset", unsafe extern "C" fn(Handle) -> usize)(field))
-    })?;
+    let offset = remember(class, name, FIELD, || look_field(class, name))?;
     Some(object.cast::<u8>().add(offset))
+}
+/// The three below search each time, for names that are no literals.
+pub unsafe fn look_field(class: Handle, name: &CStr) -> Option<usize> {
+    let field = api!(c"il2cpp_class_get_field_from_name", Member)(class, name.as_ptr());
+    if field.is_null() { return None; }
+    Some(api!(c"il2cpp_field_get_offset", unsafe extern "C" fn(Handle) -> usize)(field))
+}
+pub unsafe fn look_class(assembly: &CStr, namespace: &CStr, name: &CStr) -> Option<Handle> {
+    let class = api!(c"il2cpp_class_from_name", unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> Handle)(
+        image(assembly)?, namespace.as_ptr(), name.as_ptr());
+    (!class.is_null()).then_some(class)
+}
+pub unsafe fn look_method(class: Handle, name: &CStr, count: i32) -> Option<Handle> {
+    let method = api!(c"il2cpp_class_get_method_from_name", unsafe extern "C" fn(Handle, *const c_char, i32) -> Handle)(class, name.as_ptr(), count);
+    (!method.is_null()).then_some(method)
 }
 /// A class of the game's own code.
 pub unsafe fn class(namespace: &CStr, name: &CStr) -> Option<Handle> { class_in(c"Assembly-CSharp.dll", namespace, name) }
 pub unsafe fn class_in(assembly: &CStr, namespace: &CStr, name: &CStr) -> Option<Handle> {
-    remember(namespace.as_ptr() as Handle, name, CLASS, || {
-        let class = api!(c"il2cpp_class_from_name", unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> Handle)(
-            image(assembly)?, namespace.as_ptr(), name.as_ptr());
-        (!class.is_null()).then_some(class as usize)
-    }).map(|class| class as Handle)
+    remember(namespace.as_ptr() as Handle, name, CLASS, || Some(look_class(assembly, namespace, name)? as usize)).map(|class| class as Handle)
 }
 /// Whether the game's own code can be searched yet.
 pub unsafe fn loaded() -> bool { image(c"Assembly-CSharp.dll").is_some() }
@@ -85,12 +92,13 @@ unsafe fn image(assembly: &CStr) -> Option<Handle> {
 /// Call a method with reference arguments; `object` is null for a static one.
 /// Returns its result, or None if it is missing or threw.
 pub unsafe fn call_with(class: Handle, object: Handle, name: &CStr, args: &[Handle]) -> Option<Handle> {
-    let method = remember(class, name, args.len(), || {
-        let method = api!(c"il2cpp_class_get_method_from_name", unsafe extern "C" fn(Handle, *const c_char, i32) -> Handle)(class, name.as_ptr(), args.len() as i32);
-        (!method.is_null()).then_some(method as usize)
-    })? as Handle;
+    let method = remember(class, name, args.len(), || Some(look_method(class, name, args.len() as i32)? as usize))? as Handle;
+    run(method, object, args.as_ptr())
+}
+/// Call a method that is known already.
+pub unsafe fn run(method: Handle, object: Handle, args: *const Handle) -> Option<Handle> {
     let mut error = ptr::null_mut();
-    let result = api!(c"il2cpp_runtime_invoke", Invoke)(method, object, args.as_ptr(), &mut error);
+    let result = api!(c"il2cpp_runtime_invoke", Invoke)(method, object, args, &mut error);
     error.is_null().then_some(result)
 }
 pub unsafe fn call(class: Handle, object: Handle, name: &CStr) -> Option<Handle> { call_with(class, object, name, &[]) }

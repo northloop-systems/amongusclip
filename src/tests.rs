@@ -18,20 +18,20 @@ fn options(args: &[&str]) -> Result<Options> { parse(args.iter().map(|a| a.to_st
 #[test]
 fn without_options_it_plays_online() {
     let o = options(&[]).unwrap();
-    assert!(o.look && !o.practice && !o.voice && !o.login && !o.logout && !o.install && !o.uninstall);
+    assert!(o.look && o.plugins && !o.practice && !o.voice && !o.login && !o.logout && !o.install && !o.uninstall);
     assert_eq!((o.size.as_str(), o.file, o.source), ("1280x720", None, None));
 }
 
 #[test]
 fn every_option_is_understood() {
-    let o = options(&["--practice", "--voice", "--size", "1920x1080", "--file", "/a b.xapk", "--source", "https://x/y", "--no-update", "--login", "--logout", "--install", "--uninstall"]).unwrap();
-    assert!(!o.look && o.practice && o.voice && o.login && o.logout && o.install && o.uninstall);
+    let o = options(&["--practice", "--voice", "--size", "1920x1080", "--file", "/a b.xapk", "--source", "https://x/y", "--no-update", "--no-plugins", "--login", "--logout", "--install", "--uninstall"]).unwrap();
+    assert!(!o.look && !o.plugins && o.practice && o.voice && o.login && o.logout && o.install && o.uninstall);
     assert_eq!((o.size.as_str(), o.file, o.source), ("1920x1080", Some("/a b.xapk".into()), Some("https://x/y".into())));
 }
 
 #[test]
 fn wrong_options_are_explained() {
-    for option in ["--size", "--file", "--source"] { assert_eq!(options(&[option]).err().unwrap().to_string(), format!("{option} needs a value")); }
+    for option in ["--size", "--file", "--source", "--plugin-on", "--plugin-off"] { assert_eq!(options(&[option]).err().unwrap().to_string(), format!("{option} needs a value")); }
     assert!(options(&["--fly"]).err().unwrap().to_string().starts_with("Unknown option --fly\nUsage:"));
 }
 
