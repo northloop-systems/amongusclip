@@ -85,12 +85,19 @@ pub fn mint(store: &Path, path: &Path) -> Result<()> {
     if claims["aud"] != CLIENT { return Err("the ID token is for another game".into()); }
     let me: serde_json::Value = ureq::get("https://www.googleapis.com/games/v1/players/me").timeout(Duration::from_secs(20)).set("Authorization", &format!("OAuth {games}"))
         .call().ok().and_then(|r| r.into_string().ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    save(path, &credentials(identity, email, claims["sub"].as_str().unwrap_or("0"), &me))
+}
+/// What DroidBridge passes on to the game. An account that never played on
+/// Android has no Play Games profile, and without a picture address the game's
+/// plugin fails and its sign-in never ends. So such a player gets a plain one.
+fn credentials(identity: &str, email: &str, account: &str, me: &serde_json::Value) -> String {
+    let or = |name: &str, other| me[name].as_str().filter(|value| !value.trim().is_empty()).unwrap_or(other).to_string();
     let mut text = String::new();
-    for (name, value) in [("id_token", identity.as_str()), ("email", email), ("player_id", me["playerId"].as_str().unwrap_or("")), ("display_name", me["displayName"].as_str().unwrap_or("")),
-        ("icon", me["avatarImageUrl"].as_str().unwrap_or(""))] {
+    for (name, value) in [("id_token", identity.into()), ("email", email.into()), ("player_id", or("playerId", account)), ("display_name", or("displayName", "Player")),
+        ("icon", or("avatarImageUrl", "https://lh3.googleusercontent.com/a/default-user"))] {
         text += &format!("{name}={}\n", value.split_whitespace().collect::<Vec<_>>().join(" "));
     }
-    save(path, &text)
+    text
 }
 
 struct Page { library: Object, view: Object, address: Object, cookies: Object, window: Object, done: bool }
@@ -166,3 +173,6 @@ pub fn window() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
