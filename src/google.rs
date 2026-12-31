@@ -2,9 +2,9 @@
 //! Google Play Services does this on a phone; the protocol follows microG. The
 //! account token has broad access and stays in a file only this user can read.
 //! The game gets only the ID token it asks for.
-use crate::{bridge::PACKAGE, Result};
+use crate::{bridge::PACKAGE, gtk::{call, Object}, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use std::{collections::BTreeMap, ffi::{c_char, c_int, c_uint, c_void, CStr}, fs, io::{Read, Write}, os::unix::fs::OpenOptionsExt, path::{Path, PathBuf}, process::{Command, Stdio}, ptr, time::Duration};
+use std::{collections::BTreeMap, ffi::{c_char, c_int, c_uint, CStr}, fs, io::{Read, Write}, os::unix::fs::OpenOptionsExt, path::{Path, PathBuf}, process::{Command, Stdio}, ptr, time::Duration};
 
 const GMS: &str = "com.google.android.gms";
 const GMS_SIGNATURE: &str = "38918a453d07199354f8b19af05ec6562ced5788";
@@ -12,13 +12,13 @@ const GMS_SIGNATURE: &str = "38918a453d07199354f8b19af05ec6562ced5788";
 const SIGNATURE: &str = "4f68482d82a8a932da61b30721310e5dfa0976fa";
 const CLIENT: &str = "229679017402-kjalm0imngijq5q4vhesmsvqqgm2h5t7.apps.googleusercontent.com";
 
-fn store() -> PathBuf {
+/// Where the account of a profile is kept.
+pub fn store(profile: Option<&str>) -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
-    base.join("droidbridge/google.json")
+    base.join("droidbridge").join(profile.map_or("google.json".into(), |name| format!("google-{name}.json")))
 }
-pub fn saved() -> bool { store().exists() }
-pub fn forget() -> Result<()> { if saved() { fs::remove_file(store())?; } Ok(()) }
+pub fn forget(store: &Path) -> Result<()> { if store.exists() { fs::remove_file(store)?; } Ok(()) }
 
 /// Replace a private file in one step.
 fn save(path: &Path, text: &str) -> Result<()> {
@@ -52,7 +52,7 @@ pub fn agreed() -> bool {
 }
 
 /// Open Google's own page, and trade its single-use code for the account token.
-pub fn login() -> Result<()> {
+pub fn login(store: &Path) -> Result<()> {
     let window = Command::new(std::env::current_exe()?).arg("__google-window").output()?;
     let code = String::from_utf8(window.stdout)?;
     if code.is_empty() {
@@ -65,12 +65,12 @@ pub fn login() -> Result<()> {
     let answer = auth(&[("androidId", &device), ("app", GMS), ("client_sig", GMS_SIGNATURE), ("service", "ac2dm"), ("Token", &code), ("ACCESS_TOKEN", "1"),
         ("add_account", "1"), ("get_accountid", "1"), ("droidguard_results", "null")])?;
     let (Some(email), Some(token)) = (answer.get("Email"), answer.get("Token")) else { return Err("Google sent no account".into()); };
-    save(&store(), &serde_json::json!({"email": email, "token": token, "android_id": device}).to_string())
+    save(store, &serde_json::json!({"email": email, "token": token, "android_id": device}).to_string())
 }
 
 /// Write short-lived credentials for the game to `path`.
-pub fn mint(path: &Path) -> Result<()> {
-    let account: serde_json::Value = serde_json::from_str(&fs::read_to_string(store())?)?;
+pub fn mint(store: &Path, path: &Path) -> Result<()> {
+    let account: serde_json::Value = serde_json::from_str(&fs::read_to_string(store)?)?;
     let part = |name: &str| account[name].as_str().ok_or("the saved account is damaged");
     let (email, token, device) = (part("email")?, part("token")?, part("android_id")?);
     let common = [("androidId", device), ("app", PACKAGE), ("client_sig", SIGNATURE), ("is_called_from_account_manager", "1"), ("Email", email), ("Token", token)];
@@ -91,16 +91,6 @@ pub fn mint(path: &Path) -> Result<()> {
         text += &format!("{name}={}\n", value.split_whitespace().collect::<Vec<_>>().join(" "));
     }
     save(path, &text)
-}
-
-type Object = *mut c_void;
-/// A function of GTK, WebKit or a library they use.
-macro_rules! call {
-    ($library:expr, $name:literal ( $($value:expr => $kind:ty),* ) $(-> $result:ty)?) => {{
-        let function = libc::dlsym($library, $name.as_ptr());
-        if function.is_null() { eprintln!("missing {:?}", $name); std::process::exit(1); }
-        std::mem::transmute::<Object, unsafe extern "C" fn($($kind),*) $(-> $result)?>(function)($($value),*)
-    }};
 }
 
 struct Page { library: Object, view: Object, address: Object, cookies: Object, window: Object, done: bool }

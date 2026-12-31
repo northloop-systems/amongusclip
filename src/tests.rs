@@ -19,19 +19,22 @@ fn options(args: &[&str]) -> Result<Options> { parse(args.iter().map(|a| a.to_st
 fn without_options_it_plays_online() {
     let o = options(&[]).unwrap();
     assert!(o.look && o.plugins && !o.practice && !o.voice && !o.login && !o.logout && !o.install && !o.uninstall);
-    assert_eq!((o.size.as_str(), o.file, o.source), ("1280x720", None, None));
+    assert_eq!((o.size.as_str(), o.file, o.source, o.profile), ("1280x720", None, None, None));
 }
 
 #[test]
 fn every_option_is_understood() {
-    let o = options(&["--practice", "--voice", "--size", "1920x1080", "--file", "/a b.xapk", "--source", "https://x/y", "--no-update", "--no-plugins", "--login", "--logout", "--install", "--uninstall"]).unwrap();
+    let o = options(&["--practice", "--profile", "second", "--profiles", "--voice", "--size", "1920x1080", "--file", "/a b.xapk", "--source", "https://x/y", "--no-update", "--no-plugins", "--login", "--logout", "--install", "--uninstall"]).unwrap();
     assert!(!o.look && !o.plugins && o.practice && o.voice && o.login && o.logout && o.install && o.uninstall);
     assert_eq!((o.size.as_str(), o.file, o.source), ("1920x1080", Some("/a b.xapk".into()), Some("https://x/y".into())));
+    assert!(o.choose);
+    assert_eq!(o.profile.as_deref(), Some("second"));
 }
 
 #[test]
 fn wrong_options_are_explained() {
-    for option in ["--size", "--file", "--source", "--plugin-on", "--plugin-off"] { assert_eq!(options(&[option]).err().unwrap().to_string(), format!("{option} needs a value")); }
+    for option in ["--profile", "--size", "--file", "--source", "--plugin-on", "--plugin-off"] { assert_eq!(options(&[option]).err().unwrap().to_string(), format!("{option} needs a value")); }
+    assert!(options(&["--profile", "../x"]).err().unwrap().to_string().starts_with("--profile needs a name"));
     assert!(options(&["--fly"]).err().unwrap().to_string().starts_with("Unknown option --fly\nUsage:"));
 }
 
@@ -53,4 +56,16 @@ fn private_folders_are_only_for_this_user() {
     private_dir(&path).unwrap();
     private_dir(&path).unwrap();
     assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o700);
+}
+
+#[test]
+fn the_profile_is_the_one_asked_for_or_the_usual_one() {
+    let data = Folder::new("who");
+    let who = |args: &[&str]| who(&data, &options(args).unwrap()).unwrap().unwrap();
+    assert_eq!((who(&[]).as_str(), who(&["--profile", "x"]).as_str()), ("main", "x"));
+    profile::always(&data, Some("second")).unwrap();
+    for args in [&[][..], &["--practice"], &["--logout"], &["--login"], &["--voice"]] { assert_eq!(who(args), "second", "{args:?}"); }
+    // These are about everything, not about the usual profile.
+    for args in [["--install"], ["--uninstall"]] { assert_eq!(who(&args), "main"); }
+    assert_eq!(who(&["--profile", "main"]), "main");
 }

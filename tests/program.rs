@@ -3,7 +3,8 @@
 use std::{fs, os::unix::fs::PermissionsExt, path::{Path, PathBuf}, process::{Command, Output}};
 
 /// Installs a "package" that is a text file with a version code and name. The
-/// file `end` next to its folder `bin` says how the game ends.
+/// file `end` next to its folder `bin` says how the game ends, and it does not
+/// end while there is a file `wait`.
 const DROIDBRIDGE: &str = r#"#!/bin/sh
 here=$(dirname "$0")/..
 case $1 in
@@ -16,6 +17,7 @@ prepare) [ ! -e "$here/broken" ] || { echo "droidbridge: no good" >&2; exit 1; }
 run)
     echo "$*" >> "$here/ran"; game=$2
     while [ $# -gt 0 ]; do [ "$1" != --log ] || echo "log of $game" > "$2"; shift; done
+    while [ -e "$here/wait" ]; do sleep 0.05; done
     exit "$(cat "$here/end" 2>/dev/null || echo 0)";;
 esac
 "#;
@@ -43,10 +45,13 @@ impl Home {
         fs::write(&path, format!("{code} 2026.1.{code} {signer}\n")).unwrap();
         path.to_str().unwrap().into()
     }
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_amongusclip")).args(args).env("HOME", &self.0).env("AMONGUSCLIP_HIDDEN", "1")
-            .env_remove("XDG_DATA_HOME").env_remove("XDG_CONFIG_HOME").env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").output().unwrap()
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_amongusclip"));
+        command.args(args).env("HOME", &self.0).env("AMONGUSCLIP_HIDDEN", "1")
+            .env_remove("XDG_DATA_HOME").env_remove("XDG_CONFIG_HOME").env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
+        command
     }
+    fn run(&self, args: &[&str]) -> Output { self.command(args).output().unwrap() }
     fn good(&self, args: &[&str]) -> String {
         let done = self.run(args);
         assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
@@ -210,4 +215,75 @@ fn only_one_copy_runs_at_a_time() {
     let lock = fs::File::create(home.data().join("lock")).unwrap();
     lock.lock().unwrap();
     assert!(home.bad(&["--no-update"]).contains("already running"));
+}
+
+#[test]
+fn two_profiles_play_at_the_same_time() {
+    let home = Home::new("profiles");
+    let runtime = home.runtime("1.0.0");
+    let package = home.package(7, SIGNER);
+    home.good(&["--no-update", "--install", "--file", &package]);
+    home.good(&["--no-update", "--install", "--profile", "second"]);
+    let entry = |name: &str| home.0.join(".local/share/applications").join(name);
+    assert!(fs::read_to_string(entry("amongusclip-second.desktop")).unwrap().contains(" --profile second --voice\n"));
+
+    fs::write(runtime.join("wait"), "").unwrap();
+    let ran = || fs::read_to_string(runtime.join("ran")).unwrap_or_default();
+    let begins = |args: &[&str], games: usize| {
+        let game = home.command(args).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        for _ in 0..200 { if ran().lines().count() >= games { break; } std::thread::sleep(std::time::Duration::from_millis(50)); }
+        assert_eq!(ran().lines().count(), games, "it does not start");
+        game
+    };
+    let first = begins(&["--no-update", "--practice"], 1);
+    let second = begins(&["--no-update", "--practice", "--profile", "second"], 2);
+    let both = ran();
+    let lines: Vec<_> = both.lines().collect();
+    assert!(lines[0].contains("--title Among Us --size") && lines[0].contains("amongusclip/save-practice "), "{both}");
+    assert!(lines[1].contains("--title Among Us (second) --size") && lines[1].contains("amongusclip/profiles/second/save-practice "), "{both}");
+
+    // Neither can start again, and nothing they use is replaced.
+    assert!(home.bad(&["--no-update", "--practice"]).contains("already running"));
+    assert!(home.bad(&["--no-update", "--practice", "--profile", "second"]).contains("The profile second is already running"));
+    for args in [&["--profile", "third", "--file", &package][..], &["--profile", "third", "--no-update", "--practice", "--file", &package]] { assert!(home.bad(args).contains("Close the other Among Us first")); }
+    fs::remove_file(runtime.join("wait")).unwrap();
+    for game in [first, second] { let done = game.wait_with_output().unwrap(); assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr)); }
+
+    // Removing a profile from the menu leaves the rest; removing everything does not.
+    home.good(&["--profile", "second", "--uninstall"]);
+    assert!(!entry("amongusclip-second.desktop").exists() && entry("amongusclip.desktop").exists() && home.data().join("games/7").exists());
+    home.good(&["--no-update", "--install", "--profile", "second"]);
+    home.good(&["--uninstall"]);
+    assert!(!entry("amongusclip-second.desktop").exists() && !entry("amongusclip.desktop").exists());
+    assert!(home.data().join("profiles/second/save-practice").exists() && home.data().join("save-practice").exists());
+}
+
+#[test]
+fn each_profile_has_its_own_google_account() {
+    let home = Home::new("accounts");
+    let account = |name: &str| home.0.join(".config/droidbridge").join(name);
+    fs::create_dir_all(home.0.join(".config/droidbridge")).unwrap();
+    for name in ["google.json", "google-second.json"] { fs::write(account(name), "{}").unwrap(); }
+    home.good(&["--profile", "second", "--logout"]);
+    assert!(account("google.json").exists() && !account("google-second.json").exists());
+    home.good(&["--logout"]);
+    assert!(!account("google.json").exists());
+}
+
+#[test]
+fn the_program_in_its_place_is_brought_up_to_date() {
+    let home = Home::new("renew");
+    home.runtime("1.0.0");
+    let package = home.package(7, SIGNER);
+    home.good(&["--no-update", "--install", "--file", &package]);
+    let (place, newer) = (home.0.join(".local/bin/amongusclip"), home.data().join("programs/9.9.9"));
+    fs::write(&place, "an older one").unwrap();
+    home.good(&["--no-update", "--practice"]);
+    assert_eq!(fs::read(&place).unwrap(), b"an older one"); // Only a downloaded one may replace it.
+    fs::create_dir_all(newer.parent().unwrap()).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_amongusclip"), &newer).unwrap();
+    let done = Command::new(&newer).args(["--no-update", "--practice"]).env("HOME", &home.0).env("AMONGUSCLIP_HIDDEN", "1").env_remove("XDG_DATA_HOME").env_remove("XDG_CONFIG_HOME")
+        .env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").output().unwrap();
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    assert!(fs::read(&place).unwrap() == fs::read(&newer).unwrap());
 }

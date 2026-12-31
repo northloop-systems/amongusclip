@@ -49,6 +49,7 @@ fn a_working_game_replaces_the_older_ones() {
     for name in ["older", "new"] { fs::create_dir_all(data.join("runtime").join(name)).unwrap(); }
     let ready = Ready { code: 2, name: "1.2".into(), apks: playing.clone(), prepared: playing.join("new"), applied: Vec::new() };
     assert!(!ready.proven());
+    ready.played().unwrap();
     tidy(&data, &ready, &data.join("runtime/new")).unwrap();
     assert!(ready.proven() && !old.exists() && newer.exists());
     assert!(!playing.join("older").exists() && playing.join("bad").exists() && playing.join("name").exists());

@@ -4,9 +4,9 @@ use std::{env, io::{IsTerminal, Write}, process::{Child, Command, Stdio}, time::
 
 pub struct Progress { window: Option<Child>, terminal: bool, text: String, last: Instant }
 
-fn graphical() -> bool {
-    !std::io::stderr().is_terminal() && !crate::bridge::hidden() && (env::var_os("DISPLAY").is_some() || env::var_os("WAYLAND_DISPLAY").is_some())
-}
+/// Whether a window can be shown.
+pub fn display() -> bool { !crate::bridge::hidden() && ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|name| env::var_os(name).is_some_and(|value| !value.is_empty())) }
+fn graphical() -> bool { !std::io::stderr().is_terminal() && display() }
 
 impl Progress {
     pub fn new() -> Self { Self { window: None, terminal: std::io::stderr().is_terminal(), text: String::new(), last: Instant::now() } }

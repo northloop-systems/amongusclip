@@ -14,6 +14,7 @@ pub struct Ready { pub code: u64, pub name: String, pub apks: PathBuf, pub prepa
 impl Ready {
     /// Whether this copy has been played before.
     pub fn proven(&self) -> bool { self.prepared.join("played").exists() }
+    pub fn played(&self) -> Result<()> { Ok(fs::write(self.prepared.join("played"), "")?) }
     /// Do not use this copy again with this runtime, at least for today.
     pub fn reject(&self) -> Result<()> { Ok(fs::write(self.prepared.join("rejected"), "")?) }
 }
@@ -159,9 +160,8 @@ pub fn ensure(data: &Path, runtime: &Path, file: Option<&Path>, look: bool, plug
     Err(problem.unwrap_or("Among Us is not installed.".into()))
 }
 
-/// This copy works, so older versions and runtimes can go.
+/// This copy works, so older versions and runtimes can go. Nobody else may be playing.
 pub fn tidy(data: &Path, ready: &Ready, runtime: &Path) -> Result<()> {
-    fs::write(ready.prepared.join("played"), "")?;
     let playing = installed(data).into_iter().find(|g| g.dir == ready.apks).map_or(0, |g| g.code);
     for game in installed(data) { if game.code < playing { fs::remove_dir_all(game.dir)?; } }
     for keep in [ready.prepared.as_path(), runtime] {

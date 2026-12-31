@@ -60,21 +60,21 @@ pub fn prepare(runtime: &Path, apks: &Path, to: &Path, say: &mut dyn FnMut(&str)
     if done.status.success() { Ok(()) } else { Err(problem(&done.stderr).into()) }
 }
 
-pub struct Session<'a> { pub runtime: &'a Path, pub game: &'a Path, pub data: &'a Path, pub log: &'a Path, pub practice: bool, /** With voice chat, and the BetterCrewLink to start for it. */ pub voice: Option<Option<&'a Path>>, pub size: &'a str }
+pub struct Session<'a> { pub runtime: &'a Path, pub game: &'a Path, /** The profile's folder. */ pub dir: &'a Path, pub title: &'a str, /** Its Google account, if there is one. */ pub account: &'a Path, pub log: &'a Path, pub practice: bool, /** With voice chat, and the BetterCrewLink to start for it. */ pub voice: Option<Option<&'a Path>>, pub size: &'a str }
 pub enum End { Closed, Crashed }
 
 impl Session<'_> {
     pub fn save(&self) -> Result<PathBuf> {
-        let save = self.data.join(if self.practice { "save-practice" } else { "save" });
+        let save = self.dir.join(if self.practice { "save-practice" } else { "save" });
         crate::private_dir(&save)?;
         Ok(save)
     }
     pub fn play(&self, save: &Path) -> Result<End> {
-        let (patch, token) = (self.data.join("patch.so"), self.data.join("sign-in"));
+        let (patch, token) = (self.dir.join("patch.so"), self.dir.join("sign-in"));
         fs::write(&patch, PATCH)?;
         let _ = fs::remove_file(&token);
         let mut command = command(self.runtime, "run");
-        command.arg(self.game).args(["--title", "Among Us", "--size", self.size]).arg("--save").arg(save).arg("--patch").arg(&patch).arg("--log").arg(self.log)
+        command.arg(self.game).args(["--title", self.title, "--size", self.size]).arg("--save").arg(save).arg("--patch").arg(&patch).arg("--log").arg(self.log)
             // The game's own activity only adds Epic's library, which the engine loads itself.
             .args(["--activity", "com.unity3d.player.UnityPlayerActivity", "--skip-library", "EOSSDK"]);
         if self.practice { command.args(["--option", "practice"]); }
@@ -83,12 +83,12 @@ impl Session<'_> {
             command.args(["--option", "offline"]);
         } else {
             for server in SERVERS { command.args(["--host", server]); }
-            if google::saved() {
+            if self.account.exists() {
                 command.arg("--google").arg(&token);
-                let token = token.clone();
+                let (account, token) = (self.account.to_path_buf(), token.clone());
                 std::thread::spawn(move || for first in std::iter::once(true).chain(std::iter::repeat(false)) {
                     // The game gets only the ID token that its own Google login asks for.
-                    if let Err(error) = google::mint(&token) {
+                    if let Err(error) = google::mint(&account, &token) {
                         eprintln!("Google sign-in failed: {error}");
                         // DroidBridge waits for the first file; an empty one means no account.
                         if first { let _ = fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&token); }

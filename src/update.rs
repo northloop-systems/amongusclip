@@ -73,20 +73,22 @@ fn fetch(folder: &Path, progress: &mut Progress) -> Result<()> {
     Ok(())
 }
 
-/// Get and start a newer version, if there is one. Problems never stop the game.
-pub fn program(data: &Path, lock: &fs::File, progress: &mut Progress) {
+/// Start a newer version, if there is one, and get it first if `look`. Problems
+/// never stop the game. `profile` is the one that was chosen.
+pub fn program(data: &Path, look: bool, profile: Option<&str>, progress: &mut Progress) {
     let folder = data.join("programs");
-    match fetch(&folder, progress) {
-        Err(error) if !unpublished(&*error) => eprintln!("Could not update AmongUsClip: {error}"),
-        _ => (),
+    if look {
+        match fetch(&folder, progress) {
+            Err(error) if !unpublished(&*error) => eprintln!("Could not update AmongUsClip: {error}"),
+            _ => (),
+        }
     }
     if let Some((_, newer)) = downloaded(&folder) {
-        let _ = lock.unlock();
         progress.hide();
         // Only returns if it could not start; then this version carries on.
-        let error = Command::new(newer).args(env::args_os().skip(1)).exec();
+        // If it does start, it takes the locks anew, since this one's files are closed.
+        let error = Command::new(newer).args(env::args_os().skip(1)).args(profile.into_iter().flat_map(|name| ["--profile", name])).exec();
         eprintln!("Could not start the new AmongUsClip: {error}");
-        let _ = lock.lock();
     }
 }
 
