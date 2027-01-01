@@ -35,10 +35,10 @@ pub unsafe fn key(code: i32, meta: i32) -> bool {
     true
 }
 
-unsafe fn unity(name: &CStr) -> Option<Handle> { class_in(c"UnityEngine.CoreModule.dll", c"UnityEngine", name) }
-unsafe fn get(object: Handle, name: &CStr) -> Option<Handle> { alive(call(class_of(object)?, object, name)?) }
-unsafe fn read<T: Copy>(object: Handle, name: &CStr) -> Option<T> { Some(*unbox(call(class_of(object)?, object, name).filter(|r| !r.is_null())?)?.cast::<T>()) }
-unsafe fn set<T>(object: Handle, name: &CStr, mut value: T) -> Option<()> { call_with(class_of(object)?, object, name, &[ptr::from_mut(&mut value).cast()]).map(|_| ()) }
+pub unsafe fn unity(name: &CStr) -> Option<Handle> { class_in(c"UnityEngine.CoreModule.dll", c"UnityEngine", name) }
+pub unsafe fn get(object: Handle, name: &CStr) -> Option<Handle> { alive(call(class_of(object)?, object, name)?) }
+pub unsafe fn read<T: Copy>(object: Handle, name: &CStr) -> Option<T> { Some(*unbox(call(class_of(object)?, object, name).filter(|r| !r.is_null())?)?.cast::<T>()) }
+pub unsafe fn set<T>(object: Handle, name: &CStr, mut value: T) -> Option<()> { call_with(class_of(object)?, object, name, &[ptr::from_mut(&mut value).cast()]).map(|_| ()) }
 /// The transform of the component or object in a field.
 unsafe fn part(owner: Handle, name: &CStr) -> Option<Handle> { get(alive(*field(owner, name)?.cast::<Handle>())?, c"get_transform") }
 
@@ -87,7 +87,20 @@ impl Only {
     }
 }
 static mut HUD: Only = Only::new(c"HudManager");
-static mut STAMPER: Only = Only::new(c"ModManager");
+/// The interface's camera and size. None in the menus.
+pub unsafe fn window() -> Option<(Handle, f32)> {
+    let hud = HUD.get()?;
+    Some((alive(*field(hud, c"UICamera")?.cast::<Handle>())?, PERCENT as f32 / 100.0))
+}
+/// How much larger than the game made it a part of the interface is on the map.
+/// None for anything else.
+pub unsafe fn grown(part: Handle) -> Option<f32> {
+    let hud = get(HUD.get()?, c"get_transform")?;
+    let place = get(part, c"get_transform")?;
+    let inside = call_with(class_of(place)?, place, c"IsChildOf", &[hud]).filter(|answer| !answer.is_null())?;
+    if *unbox(inside)?.cast::<u8>() == 0 { return None; }
+    Some(read::<[f32; 3]>(hud, c"get_lossyScale")?[0])
+}
 unsafe fn shown(name: &CStr) -> Option<Handle> { alive(static_field::<usize>(class(c"", name)?, c"Instance")? as Handle) }
 
 /// Whether a task's window is open. The menu for haunting is none.
@@ -228,8 +241,37 @@ impl Chosen {
     }
 }
 
+/// Keep the black screen behind the intro, the intro itself and the scene where
+/// somebody is thrown out as large as the window: else the map would show around
+/// them. The game makes them when they start, so look at every picture. Call
+/// between frames.
+pub unsafe fn cover() -> Option<()> {
+    static mut BLACK: [Chosen; 2] = [const { Chosen::new() }; 2];
+    if PERCENT == 100 { return None; }
+    let hud = HUD.get()?;
+    let scale = PERCENT as f32 / 100.0;
+    let black = part(hud, c"FullScreen")?;
+    let [x, y, z] = read::<[f32; 3]>(black, c"get_localScale")?;
+    let to = [BLACK[0].change(x, |x| x / scale), BLACK[1].change(y, |y| y / scale), z];
+    if to != [x, y, z] { set(black, c"set_localScale", to)?; }
+    if let Some(exile) = shown(c"ExileController").and_then(|scene| get(scene, c"get_transform")) {
+        static mut EXILE: [Chosen; 2] = [const { Chosen::new() }; 2];
+        let [x, y, z] = read::<[f32; 3]>(exile, c"get_localScale")?;
+        let to = [EXILE[0].change(x, |x| x / scale), EXILE[1].change(y, |y| y / scale), z];
+        if to != [x, y, z] { set(exile, c"set_localScale", to)?; }
+    }
+    if *field(hud, c"<IsIntroDisplayed>k__BackingField")? == 0 { return None; }
+    let intro = child(hud, c"IntroCutscene(Clone)")?;
+    set(intro, c"set_localScale", [1.0 / scale, 1.0 / scale, 1.0])
+}
+/// The transform of what hangs directly on the interface under this name.
+unsafe fn child(hud: Handle, name: &CStr) -> Option<Handle> {
+    let place = get(hud, c"get_transform")?;
+    alive(call_with(class_of(place)?, place, c"Find", &[string(name)?])?)
+}
+
 /// Resize the interface as a whole.
-unsafe fn frame(hud: Handle, eye: Handle, [intro, meeting]: [Option<Handle>; 2], [height, real, aspect]: [f32; 3], scale: f32) -> Option<()> {
+unsafe fn frame(hud: Handle, eye: Handle, [start, meeting]: [Option<Handle>; 2], [height, real, aspect]: [f32; 3], scale: f32) -> Option<()> {
     set(get(hud, c"get_transform")?, c"set_localScale", [scale, scale, 1.0])?;
 
     // What covers the whole screen does not shrink with the rest, nor does the
@@ -240,8 +282,6 @@ unsafe fn frame(hud: Handle, eye: Handle, [intro, meeting]: [Option<Handle>; 2],
     full(part(hud, c"KillOverlay"), one);
     full(part(hud, c"AlertFlash"), one);
     full(part(hud, c"shhhEmblem").and_then(|e| get(e, c"get_parent")), one);
-    full(part(hud, c"FullScreen"), [15.0, 10.0, 1.0]);
-    full(intro.and_then(|i| get(i, c"get_transform")), one);
     if let Some(wall) = meeting.and_then(|m| part(m, c"BlackBackground")) {
         static mut WALL: [Chosen; 2] = [const { Chosen::new() }; 2];
         let [x, y, z] = read::<[f32; 3]>(wall, c"get_localScale")?;
@@ -257,6 +297,13 @@ unsafe fn frame(hud: Handle, eye: Handle, [intro, meeting]: [Option<Handle>; 2],
     set(tasks, c"set_localPosition", [-list * aspect, list, read::<[f32; 3]>(tasks, c"get_localPosition")?[2]])?;
     set(chat, c"set_localPosition", [up * aspect, up, read::<[f32; 3]>(chat, c"get_localPosition")?[2]])?;
 
+    // The lobby's start button and the line above it hang on the middle.
+    if let Some(start) = start {
+        static mut START: Chosen = Chosen::new();
+        let [x, y, z] = read::<[f32; 3]>(start, c"get_localPosition")?;
+        set(start, c"set_localPosition", [x, START.change(y, |y| y - up), z])?;
+    }
+
     if let Some(tracker) = alive(*field(hud, c"roomTracker")?.cast::<Handle>()) {
         // The room's name slides between two heights.
         static mut HEIGHTS: [Chosen; 2] = [const { Chosen::new() }; 2];
@@ -268,11 +315,6 @@ unsafe fn frame(hud: Handle, eye: Handle, [intro, meeting]: [Option<Handle>; 2],
             *value = HEIGHTS[i].change(old, |y| y - up);
             if y == old && *value != old { set(place, c"set_localPosition", [x, *value, z])?; }
         }
-    }
-    if let Some(stamp) = STAMPER.get().and_then(|m| part(m, c"ModStamp")) {
-        static mut STAMP: Chosen = Chosen::new();
-        let size = STAMP.change(read::<[f32; 3]>(stamp, c"get_localScale")?[0], |s| s * scale * real / height);
-        set(stamp, c"set_localScale", [size, size, 1.0])?;
     }
     Some(())
 }
@@ -341,7 +383,8 @@ pub unsafe fn apply(mut resized: bool) -> Option<()> {
     let plain = PLAIN.get(height, aspect)?;
     let tasks = part(hud, c"TaskStuff")?;
     let chat = part(hud, c"Chat")?;
-    let cover = [shown(c"IntroCutscene"), shown(c"MeetingHud")];
+    let start = child(hud, c"GameStartManager");
+    let cover = [start, shown(c"MeetingHud")];
 
     // Most of it stays once done, until the game puts up something new.
     static mut DONE: (Handle, [Option<Handle>; 2], f32) = (ptr::null_mut(), [None; 2], 0.0);
@@ -370,7 +413,8 @@ pub unsafe fn apply(mut resized: bool) -> Option<()> {
         let place = get(button, c"get_transform")?;
         let within = |corner: Handle| Some(*unbox(call_with(class_of(place)?, place, c"IsChildOf", &[corner])?)?.cast::<u8>() != 0);
         if within(tasks)? { return if resized { measure(button, camera) } else { None }; }
-        measure(button, if within(chat)? { plain } else { room })
+        let own = within(chat)? || start.is_some_and(|start| within(start) == Some(true));
+        measure(button, if own { plain } else { room })
     })?;
     // The windows of tasks, cosmetics and the lobby's settings hang on the real
     // camera, next to the interface, but keep their size.

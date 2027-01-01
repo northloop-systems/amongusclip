@@ -209,6 +209,45 @@ fn installing_and_removing_leaves_only_the_saves() {
 }
 
 #[test]
+fn an_installed_copy_renews_the_menu_entries() {
+    let home = Home::new("entries");
+    home.runtime("1.0.0");
+    let package = home.package(7, SIGNER);
+    home.good(&["--no-update", "--install", "--file", &package]);
+    home.good(&["--no-update", "--install", "--profile", "second"]);
+    let folder = home.0.join(".local/share/applications");
+    let (main, second, program) = (folder.join("amongusclip.desktop"), folder.join("amongusclip-second.desktop"), home.0.join(".local/bin/amongusclip"));
+    let texts = || [&main, &second].map(|path| fs::read_to_string(path).unwrap());
+    let new = texts();
+    // As another version left them, and one without the option in the command.
+    fs::write(&main, new[0].replace(" --entry ", " --entry 0")).unwrap();
+    let command = new[1].lines().find(|line| line.starts_with("Exec=")).unwrap();
+    fs::write(&second, new[1].replacen(command, command.split(" --entry").next().unwrap(), 1)).unwrap();
+    fs::write(&program, "old").unwrap();
+    let start = || {
+        let installed = home.data().join("programs/99.0.0");
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        fs::copy(env!("CARGO_BIN_EXE_amongusclip"), &installed).unwrap();
+        let mut command = home.command(&["--no-update", "--practice", "--entry", "123"]);
+        let mut other = std::process::Command::new(&installed);
+        other.args(command.get_args()).env_clear().envs(command.get_envs().filter_map(|(name, value)| Some((name, value?))));
+        command = other;
+        let done = command.output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    };
+    start();
+    assert_eq!(texts(), new);
+    assert_eq!(fs::read(&program).unwrap(), fs::read(env!("CARGO_BIN_EXE_amongusclip")).unwrap());
+    // What the user changed stays, and a removed entry does not come back.
+    let own = new[0].replace("Name=Among Us\n", "Name=Sus\n");
+    fs::write(&main, &own).unwrap();
+    fs::remove_file(&second).unwrap();
+    start();
+    assert_eq!(fs::read_to_string(&main).unwrap(), own);
+    assert!(!second.exists() && fs::read_dir(&folder).unwrap().flatten().all(|entry| !entry.file_name().to_string_lossy().starts_with(".among")));
+}
+
+#[test]
 fn only_one_copy_runs_at_a_time() {
     let home = Home::new("twice");
     fs::create_dir_all(home.data()).unwrap();

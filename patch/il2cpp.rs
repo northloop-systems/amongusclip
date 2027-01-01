@@ -50,6 +50,25 @@ pub unsafe fn look_method(class: Handle, name: &CStr, count: i32) -> Option<Hand
     let method = api!(c"il2cpp_class_get_method_from_name", unsafe extern "C" fn(Handle, *const c_char, i32) -> Handle)(class, name.as_ptr(), count);
     (!method.is_null()).then_some(method)
 }
+/// A method with one argument, of this type, whose name starts like this.
+pub unsafe fn method_taking(class: Handle, start: &[u8], argument: &CStr) -> Option<Handle> {
+    let next = api!(c"il2cpp_class_get_methods", unsafe extern "C" fn(Handle, *mut Handle) -> Handle);
+    let named = api!(c"il2cpp_method_get_name", unsafe extern "C" fn(Handle) -> *const c_char);
+    let count = api!(c"il2cpp_method_get_param_count", unsafe extern "C" fn(Handle) -> u32);
+    let taken = api!(c"il2cpp_method_get_param", unsafe extern "C" fn(Handle, u32) -> Handle);
+    let type_named = api!(c"il2cpp_type_get_name", unsafe extern "C" fn(Handle) -> *mut c_char);
+    let free = api!(c"il2cpp_free", unsafe extern "C" fn(Handle));
+    let mut at = ptr::null_mut();
+    loop {
+        let method = next(class, &mut at);
+        if method.is_null() { return None; }
+        if count(method) != 1 || !CStr::from_ptr(named(method)).to_bytes().starts_with(start) { continue; }
+        let kind = type_named(taken(method, 0));
+        let same = CStr::from_ptr(kind) == argument;
+        free(kind.cast());
+        if same { return Some(method); }
+    }
+}
 /// A class of the game's own code.
 pub unsafe fn class(namespace: &CStr, name: &CStr) -> Option<Handle> { class_in(c"Assembly-CSharp.dll", namespace, name) }
 pub unsafe fn class_in(assembly: &CStr, namespace: &CStr, name: &CStr) -> Option<Handle> {

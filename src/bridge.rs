@@ -60,13 +60,19 @@ pub fn prepare(runtime: &Path, apks: &Path, to: &Path, say: &mut dyn FnMut(&str)
     if done.status.success() { Ok(()) } else { Err(problem(&done.stderr).into()) }
 }
 
-pub struct Session<'a> { pub runtime: &'a Path, pub game: &'a Path, /** The profile's folder. */ pub dir: &'a Path, pub title: &'a str, /** Its Google account, if there is one. */ pub account: &'a Path, pub log: &'a Path, pub practice: bool, /** With voice chat, and the BetterCrewLink to start for it. */ pub voice: Option<Option<&'a Path>>, pub size: &'a str }
+/// Where patch/scale.rs keeps the interface's size in a save.
+const INTERFACE: &str = "amongusclip-interface-size";
+
+pub struct Session<'a> { pub data: &'a Path, pub runtime: &'a Path, pub game: &'a Path, /** The profile's folder. */ pub dir: &'a Path, pub title: &'a str, /** Its Google account, if there is one. */ pub account: &'a Path, pub log: &'a Path, pub practice: bool, /** With voice chat, and the BetterCrewLink to start for it. */ pub voice: Option<Option<&'a Path>>, pub size: &'a str }
 pub enum End { Closed, Crashed }
 
 impl Session<'_> {
     pub fn save(&self) -> Result<PathBuf> {
         let save = self.dir.join(if self.practice { "save-practice" } else { "save" });
         crate::private_dir(&save)?;
+        // The size of the interface is a matter of the screen: start with the usual profile's.
+        let (size, usual) = (save.join(INTERFACE), self.data.join("save").join(INTERFACE));
+        if !size.exists() && usual.exists() { fs::copy(usual, size)?; }
         Ok(save)
     }
     pub fn play(&self, save: &Path) -> Result<End> {

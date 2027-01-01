@@ -1,24 +1,32 @@
 //! AmongUsClip's changes to Among Us: PC keyboard controls, chat keys, the
-//! interface's size, the mod stamp, the practice start and plugins. DroidBridge loads this into the running game;
-//! the game's files stay as Innersloth signed them. The interface is described
-//! in DroidBridge's docs/patches.md. All calls come from Unity's main thread,
+//! interface's size, the buttons in a match, friend requests, the mod stamp, the
+//! practice start and plugins. DroidBridge loads this into the running game; the
+//! game's files stay as Innersloth signed them. The interface is described in
+//! DroidBridge's docs/patches.md. All calls come from Unity's main thread,
 //! between frames.
 #![no_std]
 #![no_builtins]
 #![allow(clippy::missing_safety_doc)]
 mod arm;
+mod friends;
+mod grid;
 mod hook;
 mod il2cpp;
 mod maps;
 mod memory;
 mod plugins;
 mod scale;
+mod stamp;
 mod state;
 
 use core::{ffi::{c_char, c_void, CStr}, ptr};
 use il2cpp::{alive, call, call_with, class, class_in, class_of, enabled, export, field, find, invoke, is, keep, kept, position, release, set_static, static_field, string, unbox};
 
 type Handle = *mut c_void;
+/// Whose the patch's own hooks are. Plugins count from 1.
+const OWNER: usize = 0;
+/// The number of pictures so far.
+static mut FRAME: usize = 0;
 
 /// What DroidBridge offers.
 #[repr(C)]
@@ -51,10 +59,11 @@ pub unsafe extern "C" fn ddb_patch_start(host: &'static Host) -> i32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn ddb_patch_frame() {
-    static mut FRAME: usize = 0;
     static mut READY: bool = false;
     static mut SELECTED: bool = false;
     static mut STAMPED: bool = false;
+    static mut FRIENDS: bool = false;
+    static mut GRIDS: bool = false;
     FRAME += 1;
     if !READY { READY = !export(c"il2cpp_init").is_null(); }
     if !READY { return; }
@@ -66,13 +75,16 @@ pub unsafe extern "C" fn ddb_patch_frame() {
     let _ = leave();
     let _ = wheel();
     scale::tasks();
+    let _ = scale::cover();
     plugins::frame(FRAME);
     if FRAME % 10 == 0 { let _ = scale::view(); let _ = scale::apply(false); }
     if FRAME % 30 != 0 { return; }
     if !SELECTED { SELECTED = select().is_some(); }
+    if !GRIDS { GRIDS = grid::start().is_some(); }
+    if !FRIENDS { FRIENDS = friends::start().is_some(); }
     let _ = listen();
     let _ = scale::menu();
-    if !STAMPED { STAMPED = stamp().is_some(); }
+    if !STAMPED { STAMPED = stamp::start().is_some(); }
 }
 
 /// Returns 1 if the game should not see the key.
@@ -121,15 +133,6 @@ pub unsafe extern "C" fn ddb_patch_output(to: *mut u8, room: usize) -> usize {
 /// Returns 1 if the text box stays open.
 #[no_mangle]
 pub unsafe extern "C" fn ddb_patch_submit() -> i32 { i32::from(submit() == Some(true)) }
-
-/// Show the game's own notice that it is modified, which Innersloth asks for.
-unsafe fn stamp() -> Option<()> {
-    let kind = class(c"", c"ModManager")?;
-    let manager = find(kind, |m| enabled(m))?;
-    call(kind, manager, c"ShowModStamp")?;
-    log(c"mod stamp shown");
-    Some(())
-}
 
 /// In a vent, a direction key takes the arrow that points that way. The game
 /// itself only accepts clicks on the arrows. Call between frames.

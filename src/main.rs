@@ -82,6 +82,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options> {
             "--no-update" => options.look = false,
             "--login" => options.login = true,
             "--logout" => options.logout = true,
+            // From the menu entry, see menu.rs.
+            "--entry" => { value()?; }
             "--install" => options.install = true,
             "--uninstall" => options.uninstall = true,
             "--version" => {
@@ -182,7 +184,7 @@ fn start() -> Result<()> {
         progress.say(&format!("Starting Among Us {}", ready.name));
         progress.hide();
         let begin = std::time::Instant::now();
-        let session = bridge::Session { runtime: &runtime, game: &ready.prepared, dir: &profile.dir, title: &title, account: &account, log: &last, practice: options.practice, voice: voice.as_ref().map(|app| app.as_deref()), size: &options.size };
+        let session = bridge::Session { data: &data, runtime: &runtime, game: &ready.prepared, dir: &profile.dir, title: &title, account: &account, log: &last, practice: options.practice, voice: voice.as_ref().map(|app| app.as_deref()), size: &options.size };
         // Only blame an update: something must have worked before it.
         let early = |ready: &game::Ready| begin.elapsed().as_secs() < 60 && !ready.proven();
         let older = runtime::installed(&data).into_iter().map(|r| r.dir).find(|dir| *dir != runtime);
