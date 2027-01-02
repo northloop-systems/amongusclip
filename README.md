@@ -11,6 +11,7 @@ Download `install.sh` and run `sh install.sh`. **Among Us** then appears in the 
 - Copy a lobby code by clicking it, and use Ctrl+C, Ctrl+X and Ctrl+V in text boxes. They take the whole text, since the game cannot select a part.
 - The game fills the window at any size and shape. A wide window shows more of the map to the sides.
 - Ctrl and `-`, `+` or `0` in a lobby or match change the size of the interface; it is remembered.
+- The plugin **Zoom** comes with it, and is off until you turn it on in the main menu's **Plugins**. Then Ctrl, Shift and `-`, `+` or `0` show more of the map.
 - With Shift too, they change how much of the map shows. What is dark stays dark.
 - **Play with voice chat** in the menu entry's right-click menu, or `amongusclip --voice`, also starts [BetterCrewLink](#voice-chat).
 - `amongusclip --profile NAME` or **Choose a profile** in that right-click menu plays with [another account](#more-than-one-account), also at the same time.
@@ -58,8 +59,9 @@ If a game update changes something that voice chat needs, a message says so when
 
 | Place | Contents |
 | --- | --- |
-| `patch` | changes to the running game: keyboard controls, chat keys, interface size, map view, the mod stamp, practice and offline start, what voice chat needs to know, loading plugins with their hooks, and their page in the main menu |
+| `patch` | changes to the running game: keyboard controls, chat keys, interface size, the mod stamp, practice and offline start, what voice chat needs to know, loading plugins with their hooks, and their page in the main menu |
 | `patches` | changes to the game's files, if there are any |
+| `plugins` | the plugins that come with it, which are off at first |
 | `src/bridge.rs` | how DroidBridge is started for the game: its signer, servers and patch |
 | `src/voice.rs` | the helper process for BetterCrewLink, and its download |
 | `src/plugins.rs` | which plugins the game gets, what they need, their file patches, and its copies of them |

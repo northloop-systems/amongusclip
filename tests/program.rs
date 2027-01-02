@@ -130,13 +130,13 @@ fn a_new_game_that_crashes_is_put_aside() {
 fn plugins_are_listed_and_blamed_for_crashes() {
     let home = Home::new("plugins");
     let (old, new) = (home.runtime("1.0.0"), home.runtime("1.1.0"));
-    assert!(home.good(&["--plugins"]).ends_with("plugins:\n  none\n"));
+    assert!(home.good(&["--plugins"]).ends_with("plugins:\n  zoom (Zoom 1.0 by AmongUsClip): off, comes with AmongUsClip\n"));
     let plugin = home.data().join("plugins/hello");
     fs::create_dir_all(&plugin).unwrap();
     fs::write(plugin.join("plugin.json"), r#"{"id": "hello", "version": "1.0", "name": "Hello", "authors": ["Me"], "depends": {"droidbridge": ">=1.0"}}"#).unwrap();
     assert!(home.good(&["--plugins"]).contains("hello (Hello 1.0 by Me): not usable: it has neither a plugin.so nor a .ddbpatch file"));
     fs::write(plugin.join("plugin.so"), b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x03\0\xb7\0").unwrap();
-    assert!(home.good(&["--plugins"]).ends_with("hello (Hello 1.0 by Me): on\n"));
+    assert!(home.good(&["--plugins"]).contains("hello (Hello 1.0 by Me): on\n"));
 
     let package = home.package(7, SIGNER);
     fs::write(new.join("end"), "3").unwrap();
@@ -148,8 +148,30 @@ fn plugins_are_listed_and_blamed_for_crashes() {
     assert!(new.join("rejected").exists() && old.join("ran").exists());
 
     home.good(&["--plugin-off", "hello"]);
-    assert!(home.good(&["--plugins"]).ends_with(": off\n"));
+    assert!(home.good(&["--plugins"]).contains("hello (Hello 1.0 by Me): off\n"));
     assert!(home.bad(&["--plugin-on", "bye"]).contains("There is no plugin bye"));
+}
+
+#[test]
+fn the_zoom_comes_with_it_and_is_off_at_first() {
+    let home = Home::new("zoom");
+    let says = |what: &str| { let all = home.good(&["--plugins"]); assert!(all.contains(&format!("  zoom (Zoom 1.0 by AmongUsClip): {what}, comes with AmongUsClip\n")), "{all}"); };
+    says("off");
+    home.good(&["--plugin-on", "zoom"]);
+    says("on");
+    // A crash is not its fault, so a new DroidBridge is still put aside.
+    let (old, new) = (home.runtime("1.0.0"), home.runtime("1.1.0"));
+    fs::write(new.join("end"), "3").unwrap();
+    home.good(&["--no-update", "--practice", "--file", &home.package(7, SIGNER)]);
+    assert!(new.join("rejected").exists() && old.join("ran").exists());
+    home.good(&["--plugin-off", "zoom"]);
+    says("off");
+    // Someone's own takes its place.
+    let plugin = home.data().join("plugins/mine");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(plugin.join("plugin.json"), r#"{"id": "zoom", "version": "9"}"#).unwrap();
+    fs::write(plugin.join("plugin.so"), b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x03\0\xb7\0").unwrap();
+    assert!(home.good(&["--plugins"]).ends_with("plugins:\n  zoom (zoom 9): on\n"));
 }
 
 #[test]

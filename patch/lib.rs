@@ -77,11 +77,10 @@ pub unsafe extern "C" fn ddb_patch_frame() {
     if let Some(size) = WINDOW { if resize(size).is_some() { WINDOW = None; } }
     let _ = leave();
     let _ = wheel();
-    scale::tasks();
     let _ = scale::cover();
     plugins::frame(FRAME);
     page::frame(FRAME);
-    if FRAME % 10 == 0 { let _ = scale::view(); let _ = scale::apply(false); }
+    if FRAME % 10 == 0 { let _ = scale::apply(false); }
     if FRAME % 30 != 0 { return; }
     if !SELECTED { SELECTED = select().is_some(); }
     if !GRIDS { GRIDS = grid::start().is_some(); }

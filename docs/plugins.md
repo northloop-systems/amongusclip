@@ -25,6 +25,8 @@ In the game's main menu, **Plugins** next to Credits lists them all, with a swit
 says why one cannot be used, or that it needs a new start of the game. Click one for all about it, with
 its links. It also opens the folder with them. Every profile uses the same plugins, so a switch counts for all of them.
 
+**Zoom** comes with AmongUsClip. It is off until you turn it on. If you have a plugin with the id `zoom`, that is used instead.
+
 There are commands too, which take the plugin's id:
 
 | Command | |
