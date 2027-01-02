@@ -29,8 +29,9 @@ const VERSION: i32 = 1;
 type Start = unsafe extern "C" fn(*const Clip) -> i32;
 type Plain = unsafe extern "C" fn();
 type Key = unsafe extern "C" fn(i32, i32, i32) -> i32;
+type Config = unsafe extern "C" fn(i32) -> i32;
 const LONGEST: usize = 128;
-struct Mod { on: bool, file: [u8; LONGEST], name: [u8; LONGEST], clip: Clip, frame: Option<Plain>, key: Option<Key>, stop: Option<Plain> }
+struct Mod { on: bool, file: [u8; LONGEST], name: [u8; LONGEST], clip: Clip, frame: Option<Plain>, key: Option<Key>, config: Option<Config>, stop: Option<Plain> }
 const MOST: usize = 32;
 static mut MODS: [Option<Mod>; MOST] = [const { None }; MOST];
 
@@ -159,7 +160,7 @@ unsafe fn load(place: usize, file: &[u8], name: &[u8]) -> Option<()> {
     let mods = &mut *ptr::addr_of_mut!(MODS);
     // It stays in its place even if it does not start, so that it is not tried again.
     let mod_ = mods.get_mut(place)?.insert(Mod {
-        on: false, file: keep(file), name: keep(name), frame: None, key: None, stop: None,
+        on: false, file: keep(file), name: keep(name), frame: None, key: None, config: None, stop: None,
         clip: Clip { version: VERSION, number: place as i32 + 1, name: ptr::null(), log: mod_log, symbol, class, method, field, call, object, hook: add_hook, unhook: remove_hook, hook_code: add_code_hook, unhook_code: remove_code_hook },
     });
     mod_.clip.name = mod_.name.as_ptr().cast();
@@ -186,6 +187,7 @@ unsafe fn load(place: usize, file: &[u8], name: &[u8]) -> Option<()> {
     // Each of these is optional; a null pointer becomes None.
     mod_.frame = transmute::<Handle, Option<Plain>>(find(c"clip_mod_frame", c"clip_plugin_frame"));
     mod_.key = transmute::<Handle, Option<Key>>(find(c"clip_mod_key", c"clip_plugin_key"));
+    mod_.config = transmute::<Handle, Option<Config>>(symbol(library, c"clip_mod_config".as_ptr()));
     mod_.stop = transmute::<Handle, Option<Plain>>(find(c"clip_mod_stop", c"clip_plugin_stop"));
     mod_.on = true;
     say(&[b"mod ", name, b" is on"]);
@@ -234,6 +236,12 @@ pub unsafe fn frame(number: usize) {
     if export(c"il2cpp_init").is_null() || !il2cpp::loaded() { return; }
     if number % 30 == 0 { let _ = update(); }
     for place in 0..MOST { if let Some(frame) = (*ptr::addr_of!(MODS))[place].as_ref().and_then(|mod_| mod_.frame) { frame(); } }
+}
+/// What a mod says about its settings, or let it show them: 0 if it has none, 2 while it shows them, and otherwise 1.
+pub unsafe fn config(id: &[u8], show: bool) -> i32 {
+    // Its file is called after it, with a number that changes.
+    let is = |file: &[u8]| file.iter().rposition(|b| *b == b'-').is_some_and(|end| file[..end] == *id);
+    (*ptr::addr_of!(MODS)).iter().flatten().find(|mod_| mod_.on && is(kept(&mod_.file))).and_then(|mod_| mod_.config).map_or(0, |config| config(i32::from(show)))
 }
 /// Returns whether one of them wants the key for itself.
 pub unsafe fn key(code: i32, meta: i32, typing: i32) -> bool {

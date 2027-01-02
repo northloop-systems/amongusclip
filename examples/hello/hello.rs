@@ -1,5 +1,5 @@
 //! An example of a mod for AmongUsClip: it adds a line to the version in the
-//! corner of the main menu, and F8 says how often that happened.
+//! corner of the main menu, and F6 says how often that happened.
 #![no_std]
 use core::{ffi::{c_char, c_void, CStr}, mem::transmute, ptr};
 
@@ -74,9 +74,9 @@ pub unsafe extern "C" fn clip_mod_start(clip: &'static Clip) -> i32 {
 /// Returns 1 if the game should not see the key.
 #[no_mangle]
 pub unsafe extern "C" fn clip_mod_key(code: i32, _meta: i32, _typing: i32) -> i32 {
-    const F8: i32 = 138;
-    if code != F8 { return 0; }
-    log(if SHOWN == 0 { c"F8: the menu did not open since this mod started" } else { c"F8: the menu opened since this mod started" });
+    const F6: i32 = 136;
+    if code != F6 { return 0; }
+    log(if SHOWN == 0 { c"F6: the menu did not open since this mod started" } else { c"F6: the menu opened since this mod started" });
     1
 }
 

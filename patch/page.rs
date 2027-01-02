@@ -13,6 +13,7 @@ const FOLDER: usize = ROWS + 1;
 const SWITCH: usize = ROWS + 2;
 const LINK: usize = SWITCH + ROWS;
 const LINKS: usize = 8;
+const CONFIG: usize = LINK + LINKS;
 /// How far apart the rows are, and where the first is.
 const STEP: f32 = 0.6;
 const FIRST: f32 = 1.5;
@@ -46,6 +47,9 @@ struct Row { object: u32, text: u32, icon: u32, switch: u32, on: u32, off: u32 }
 const NONE: Row = Row { object: 0, text: 0, icon: 0, switch: 0, on: 0, off: 0 };
 static mut LINES: [Row; ROWS] = [NONE; ROWS];
 static mut LINKED: [u32; LINKS] = [0; LINKS];
+static mut SETTINGS: u32 = 0;
+/// The mod that shows its settings in place of the page, and the first row until then.
+static mut AWAY: Option<(Id, usize)> = None;
 static mut NOTE: u32 = 0;
 /// The labels and the icon for the details of one mod.
 static mut HEAD: u32 = 0;
@@ -107,11 +111,21 @@ pub unsafe fn frame(number: usize) {
     // The game hides its own on a phone. The copy can still do that in its first frame.
     if number % 30 == 1 { if let Some(button) = kept(BUTTON) { let _ = show(button, true); } }
     if clicked == Some(OPEN) { if is_open() { close(); } else if open().is_none() { log(c"the page for mods does not open"); close(); } }
+    if let Some((id, from)) = AWAY {
+        if is_open() || other() { AWAY = None; } else if mods::config(long(&id), false) != 2 {
+            AWAY = None;
+            if open().is_some() { CHOSEN.0 = id; FROM = from; let _ = fill(); } else { close(); }
+        }
+    }
     if !is_open() { return; }
     if other() { close(); return; }
     match clicked {
         Some(FOLDER) => { let _ = mods::want(&[b"show folder"]); }
         Some(row) if row < ROWS => CHOSEN = (SHOWN[row].0, FROM + row),
+        Some(CONFIG) => {
+            let now = (CHOSEN.0, FROM);
+            if mods::config(long(&now.0), true) == 2 { close(); AWAY = Some(now); return; }
+        }
         Some(at) if (SWITCH..LINK).contains(&at) => toggle(at - SWITCH),
         Some(at) if (LINK..LINK + LINKS).contains(&at) => {
             let to = long(&*(&raw const TARGETS[at - LINK]));
@@ -252,6 +266,7 @@ unsafe fn arrange(page: Handle) -> Option<()> {
         }
     }
     for (i, link) in (*(&raw mut LINKED)).iter_mut().enumerate() { remember(link, plain_button(page, LINK + i, 1.0)?)?; }
+    remember(&mut *(&raw mut SETTINGS), plain_button(page, CONFIG, 1.0)?)?;
     // The other icons of the rows are free for the rest.
     remember(&mut *(&raw mut ICON), spare(page, 0)?)?;
     let plain = sprite([4; 2], 1.0, |dots| dots.fill(draw::WHITE))?;
@@ -385,7 +400,7 @@ unsafe fn fill() -> Option<()> {
     for (i, line) in (*(&raw const LINES)).iter().zip(lines.skip(FROM).map(Some).chain(core::iter::repeat(None))).enumerate() { row(i, line.0, line.1.map(Item::new), room)?; }
     bar(room)?;
     for handle in [HEAD, ABOUT, ICON] { show(kept(handle)?, chosen.is_some())?; }
-    for link in LINKED { show(kept(link)?, false)?; }
+    for link in LINKED.into_iter().chain([SETTINGS]) { show(kept(link)?, false)?; }
     if let Some(item) = chosen { details(&item, room)?; }
 
     let note = kept(NOTE)?;
@@ -500,7 +515,9 @@ unsafe fn details(item: &Item, room: Room) -> Option<()> {
     shrink(head, 1.6, 3.4)?;
     write(head, &[item.name, b"\n<size=55%><color=#A9D3CB>", item.by, if item.license.is_empty() { b"" } else { b"\nLicense: " }, item.license, if item.who.is_empty() { b"" } else { b"\n" }, item.who, b"</color></size>"])?;
     // Links are at the bottom of it.
-    let count = item.contact_count;
+    // The button for its settings comes before them.
+    let settings = usize::from(mods::config(item.id, false) != 0);
+    let count = item.contact_count + settings;
     let across = if count <= 6 { 3 } else { 4 };
     let each = (ABOUT_WIDE + GAP) / across as f32;
     let lines = count.div_ceil(across);
@@ -511,13 +528,14 @@ unsafe fn details(item: &Item, room: Room) -> Option<()> {
     let note: &[&[u8]] = if item.note.is_empty() { &[] } else { &[b"<color=#FFC94D>", item.note, b"</color>\n"] };
     let description = if item.description.is_empty() && note.is_empty() { b"<color=#A9D3CB>It has no description.</color>" } else { item.description };
     write(about, &[note.first().copied().unwrap_or_default(), note.get(1).copied().unwrap_or_default(), note.get(2).copied().unwrap_or_default(), description])?;
-    for (i, [what, text, link]) in item.contacts.iter().enumerate().take(count) {
-        let object = kept(LINKED[i])?;
-        TARGETS[i] = if link.is_empty() { [0; 24] } else { short(what) };
+    for i in 0..count {
+        let [what, text, link] = if i < settings { [&b"Config"[..], b"", b"link"] } else { item.contacts[i - settings] };
+        let object = kept(if i < settings { SETTINGS } else { LINKED[i - settings] })?;
+        if i >= settings { TARGETS[i - settings] = if link.is_empty() { [0; 24] } else { short(what) }; }
         show(object, true)?;
         place(object, room.at(LEFT_SIDE + ((i % across) as f32 + 0.5) * each - GAP / 2.0, LOW + (lines - 1 - i / across) as f32 * STEP), [room.size; 2])?;
         stretch(object, each - GAP)?;
-        caption(object, each - GAP, 2.1, &[what, b"\n<size=62%><color=#A9D3CB>", text, b"</color></size>"])?;
+        if text.is_empty() { caption(object, each - GAP, 2.4, &[what])?; } else { caption(object, each - GAP, 2.1, &[what, b"\n<size=62%><color=#A9D3CB>", text, b"</color></size>"])?; }
         paint(object, !link.is_empty())?;
     }
     Some(())

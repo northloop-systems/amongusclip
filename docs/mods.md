@@ -23,7 +23,7 @@ about a minute longer once, to prepare the changed copy.
 
 In the game's main menu, **Mods** next to Credits lists them all, with a switch for each. It
 says why one cannot be used, or that it needs a new start of the game. Click one for all about it, with
-its links. It also opens the folder with them. Every profile uses the same mods, so a switch counts for all of them.
+its links and, if it has settings, **Config**. It also opens the folder with them. Every profile uses the same mods, so a switch counts for all of them.
 
 **Zoom** comes with AmongUsClip. It is off until you turn it on. If you have a mod with the id `zoom`, that is used instead.
 
@@ -168,6 +168,7 @@ Only the first one is needed. All of them are called on the game's main thread, 
 | `int clip_mod_start(const struct clip *)` | once. Return 0 to refuse; what was hooked is undone. The `clip` stays valid until the mod stops |
 | `void clip_mod_frame(void)` | before each frame |
 | `int clip_mod_key(int code, int meta, int typing)` | when a key goes down, with Android's key code and meta state. `typing` is 1 in a text box. Return 1 to hide the key from the game and from the mods after this one |
+| `int clip_mod_config(int show)` | for the button **Config** on the page for mods. If `show` is 1, show your settings. Return 0 if there are none, 2 while they show, and otherwise 1. The page comes back after that |
 | `void clip_mod_stop(void)` | when the mod is turned off or replaced. Undo what you changed in the game; hooks are removed for you |
 
 Mods are started in the order of their ids, but after what they depend on. The code of

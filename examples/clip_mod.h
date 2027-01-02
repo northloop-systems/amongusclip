@@ -24,5 +24,6 @@ struct clip {
 __attribute__((visibility("default"))) int32_t clip_mod_start(const struct clip *);
 __attribute__((visibility("default"))) void clip_mod_frame(void);
 __attribute__((visibility("default"))) int32_t clip_mod_key(int32_t code, int32_t meta, int32_t typing);
+__attribute__((visibility("default"))) int32_t clip_mod_config(int32_t show);
 __attribute__((visibility("default"))) void clip_mod_stop(void);
 #endif
