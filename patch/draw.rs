@@ -1,5 +1,5 @@
 //! Small pictures that the game does not have, drawn from thick lines: the
-//! paper clip on the mod stamp, and the switches on the page for plugins. Nothing
+//! paper clip on the mod stamp, and the switches on the page for mods. Nothing
 //! here needs the game.
 pub type Color = [u8; 4];
 pub const MINT: Color = [44, 235, 202, 255];

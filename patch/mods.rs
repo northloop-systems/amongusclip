@@ -1,14 +1,14 @@
-//! Loads plugins into the running game. src/plugins.rs says which, in a list next
-//! to them that can change at any time. docs/plugins.md describes what plugins can
+//! Loads mods into the running game. src/mods.rs says which, in a list next
+//! to them that can change at any time. docs/mods.md describes what mods can
 //! do. All of this happens on the main thread, between frames.
 use crate::{hook, il2cpp::{self, export}, log, find_symbol, Handle};
 use core::{ffi::{c_char, CStr}, mem::transmute, ptr};
 
-/// What a plugin gets. New things can only come at the end, with a new version.
+/// What a mod gets. New things can only come at the end, with a new version.
 #[repr(C)]
 pub struct Clip {
     version: i32,
-    /// This plugin's place, from 1.
+    /// This mod's place, from 1.
     number: i32,
     name: *const c_char,
     log: unsafe extern "C" fn(&Clip, *const c_char),
@@ -30,12 +30,12 @@ type Start = unsafe extern "C" fn(*const Clip) -> i32;
 type Plain = unsafe extern "C" fn();
 type Key = unsafe extern "C" fn(i32, i32, i32) -> i32;
 const LONGEST: usize = 128;
-struct Plugin { on: bool, file: [u8; LONGEST], name: [u8; LONGEST], clip: Clip, frame: Option<Plain>, key: Option<Key>, stop: Option<Plain> }
+struct Mod { on: bool, file: [u8; LONGEST], name: [u8; LONGEST], clip: Clip, frame: Option<Plain>, key: Option<Key>, stop: Option<Plain> }
 const MOST: usize = 32;
-static mut PLUGINS: [Option<Plugin>; MOST] = [const { None }; MOST];
+static mut MODS: [Option<Mod>; MOST] = [const { None }; MOST];
 
 /// Where DroidBridge shows the game's save folder.
-const FOLDERS: [&CStr; 2] = [c"/tmp/.plugins/", c"/data/user/.plugins/"];
+const FOLDERS: [&CStr; 2] = [c"/tmp/.mods/", c"/data/user/.mods/"];
 static mut FOLDER: Option<&CStr> = None;
 
 macro_rules! libc { ($name:expr, $type:ty) => {{
@@ -63,7 +63,7 @@ unsafe fn say(parts: &[&[u8]]) {
     let _ = pass_on(&line.text[..line.length + 1]);
 }
 unsafe fn pass_on(text: &[u8]) -> Option<()> {
-    /// A plugin may say something in each frame. This is enough for a look.
+    /// A mod may say something in each frame. This is enough for a look.
     static mut LEFT: usize = 1 << 20;
     LEFT = LEFT.checked_sub(text.len())?;
     add(b"said", text)
@@ -78,13 +78,13 @@ unsafe fn add(name: &[u8], text: &[u8]) -> Option<()> {
     libc!(c"close", unsafe extern "C" fn(i32) -> i32)(file);
     Some(())
 }
-/// Ask AmongUsClip for something, such as `off hello`. src/plugins.rs says what it does.
+/// Ask AmongUsClip for something, such as `off hello`. src/mods.rs says what it does.
 pub unsafe fn want(parts: &[&[u8]]) -> Option<()> {
     let mut line = Line::new(parts);
     line.text[line.length] = b'\n';
     add(b"want", &line.text[..line.length + 1])
 }
-/// What the page for plugins shows, if this game can have plugins.
+/// What the page for mods shows, if this game can have mods.
 pub unsafe fn shown(to: &mut [u8]) -> Option<&[u8]> { read(b"shown", to) }
 /// A file that it names.
 pub unsafe fn file<'a>(name: &[u8], to: &'a mut [u8]) -> Option<&'a [u8]> { read(name, to).filter(|file| !file.is_empty()) }
@@ -105,7 +105,7 @@ unsafe fn read<'a>(name: &[u8], to: &'a mut [u8]) -> Option<&'a [u8]> {
     Some(&to[..size])
 }
 
-unsafe extern "C" fn plugin_log(clip: &Clip, text: *const c_char) {
+unsafe extern "C" fn mod_log(clip: &Clip, text: *const c_char) {
     if !text.is_null() { say(&[CStr::from_ptr(clip.name).to_bytes(), b": ", CStr::from_ptr(text).to_bytes()]); }
 }
 unsafe extern "C" fn symbol(library: *const c_char, name: *const c_char) -> Handle {
@@ -156,52 +156,54 @@ fn keep(text: &[u8]) -> [u8; LONGEST] {
 fn kept(text: &[u8; LONGEST]) -> &[u8] { text.split(|b| *b == 0).next().unwrap_or_default() }
 
 unsafe fn load(place: usize, file: &[u8], name: &[u8]) -> Option<()> {
-    let plugins = &mut *ptr::addr_of_mut!(PLUGINS);
+    let mods = &mut *ptr::addr_of_mut!(MODS);
     // It stays in its place even if it does not start, so that it is not tried again.
-    let plugin = plugins.get_mut(place)?.insert(Plugin {
+    let mod_ = mods.get_mut(place)?.insert(Mod {
         on: false, file: keep(file), name: keep(name), frame: None, key: None, stop: None,
-        clip: Clip { version: VERSION, number: place as i32 + 1, name: ptr::null(), log: plugin_log, symbol, class, method, field, call, object, hook: add_hook, unhook: remove_hook, hook_code: add_code_hook, unhook_code: remove_code_hook },
+        clip: Clip { version: VERSION, number: place as i32 + 1, name: ptr::null(), log: mod_log, symbol, class, method, field, call, object, hook: add_hook, unhook: remove_hook, hook_code: add_code_hook, unhook_code: remove_code_hook },
     });
-    plugin.clip.name = plugin.name.as_ptr().cast();
+    mod_.clip.name = mod_.name.as_ptr().cast();
     let path = Line::new(&[FOLDER?.to_bytes(), file]);
     let library = libc!(c"dlopen", unsafe extern "C" fn(*const c_char, i32) -> Handle)(path.c().as_ptr(), 2);
     if library.is_null() {
         let why = libc!(c"dlerror", unsafe extern "C" fn() -> *const c_char)();
-        say(&[b"plugin ", name, b" does not load: ", if why.is_null() { b"" } else { CStr::from_ptr(why).to_bytes() }]);
+        say(&[b"mod ", name, b" does not load: ", if why.is_null() { b"" } else { CStr::from_ptr(why).to_bytes() }]);
         return None;
     }
-    let find = libc!(c"dlsym", unsafe extern "C" fn(Handle, *const c_char) -> Handle);
-    let start = find(library, c"clip_plugin_start".as_ptr());
+    let symbol = libc!(c"dlsym", unsafe extern "C" fn(Handle, *const c_char) -> Handle);
+    // The second name is from when mods were called plugins.
+    let find = |new: &CStr, old: &CStr| { let found = symbol(library, new.as_ptr()); if found.is_null() { symbol(library, old.as_ptr()) } else { found } };
+    let start = find(c"clip_mod_start", c"clip_plugin_start");
     if start.is_null() {
-        say(&[b"plugin ", name, b" is none: it has no clip_plugin_start"]);
+        say(&[b"mod ", name, b" is none: it has no clip_mod_start"]);
         return None;
     }
-    if transmute::<Handle, Start>(start)(&plugin.clip) == 0 {
+    if transmute::<Handle, Start>(start)(&mod_.clip) == 0 {
         hook::remove(place + 1, None);
-        say(&[b"plugin ", name, b" does not want to start"]);
+        say(&[b"mod ", name, b" does not want to start"]);
         return None;
     }
     // Each of these is optional; a null pointer becomes None.
-    plugin.frame = transmute::<Handle, Option<Plain>>(find(library, c"clip_plugin_frame".as_ptr()));
-    plugin.key = transmute::<Handle, Option<Key>>(find(library, c"clip_plugin_key".as_ptr()));
-    plugin.stop = transmute::<Handle, Option<Plain>>(find(library, c"clip_plugin_stop".as_ptr()));
-    plugin.on = true;
-    say(&[b"plugin ", name, b" is on"]);
+    mod_.frame = transmute::<Handle, Option<Plain>>(find(c"clip_mod_frame", c"clip_plugin_frame"));
+    mod_.key = transmute::<Handle, Option<Key>>(find(c"clip_mod_key", c"clip_plugin_key"));
+    mod_.stop = transmute::<Handle, Option<Plain>>(find(c"clip_mod_stop", c"clip_plugin_stop"));
+    mod_.on = true;
+    say(&[b"mod ", name, b" is on"]);
     Some(())
 }
 /// Its code stays in memory, since one of the game's threads may still be in it.
 unsafe fn unload(place: usize) {
-    let plugins = &mut *ptr::addr_of_mut!(PLUGINS);
-    let Some(plugin) = &plugins[place] else { return; };
-    if plugin.on {
-        if let Some(stop) = plugin.stop { stop(); }
+    let mods = &mut *ptr::addr_of_mut!(MODS);
+    let Some(mod_) = &mods[place] else { return; };
+    if mod_.on {
+        if let Some(stop) = mod_.stop { stop(); }
         hook::remove(place + 1, None);
-        say(&[b"plugin ", kept(&plugin.name), b" is off"]);
+        say(&[b"mod ", kept(&mod_.name), b" is off"]);
     }
-    plugins[place] = None;
+    mods[place] = None;
 }
 
-/// Each line of the list is a plugin's file, a tab and its name, or `!` and
+/// Each line of the list is a mod's file, a tab and its name, or `!` and
 /// something to tell the user.
 unsafe fn update() -> Option<()> {
     static mut LIST: [u8; 1 << 14] = [0; 1 << 14];
@@ -211,7 +213,7 @@ unsafe fn update() -> Option<()> {
     if *list == before[..*length] { return None; }
     let lines = || list.split(|b| *b == b'\n').filter(|line| !line.is_empty());
     let entries = || lines().filter_map(|line| line.iter().position(|b| *b == b'\t').map(|tab| (&line[..tab], &line[tab + 1..])));
-    let is = |place: usize, file: &[u8]| (*ptr::addr_of!(PLUGINS))[place].as_ref().is_some_and(|plugin| kept(&plugin.file) == file);
+    let is = |place: usize, file: &[u8]| (*ptr::addr_of!(MODS))[place].as_ref().is_some_and(|mod_| kept(&mod_.file) == file);
     for line in lines().filter(|line| !before[..*length].split(|b| *b == b'\n').any(|old| old == *line)) { if let Some(text) = line.strip_prefix(b"!") { say(&[text]); } }
     before[..list.len()].copy_from_slice(list);
     *length = list.len();
@@ -219,9 +221,9 @@ unsafe fn update() -> Option<()> {
     for place in (0..MOST).rev() { if !entries().any(|(file, _)| is(place, file)) { unload(place); } }
     for (file, name) in entries() {
         if (0..MOST).any(|place| is(place, file)) { continue; }
-        match (0..MOST).find(|place| (*ptr::addr_of!(PLUGINS))[*place].is_none()) {
+        match (0..MOST).find(|place| (*ptr::addr_of!(MODS))[*place].is_none()) {
             Some(place) => { let _ = load(place, file, name); }
-            None => say(&[b"plugin ", name, b" is one too many"]),
+            None => say(&[b"mod ", name, b" is one too many"]),
         }
     }
     Some(())
@@ -231,9 +233,9 @@ unsafe fn update() -> Option<()> {
 pub unsafe fn frame(number: usize) {
     if export(c"il2cpp_init").is_null() || !il2cpp::loaded() { return; }
     if number % 30 == 0 { let _ = update(); }
-    for place in 0..MOST { if let Some(frame) = (*ptr::addr_of!(PLUGINS))[place].as_ref().and_then(|plugin| plugin.frame) { frame(); } }
+    for place in 0..MOST { if let Some(frame) = (*ptr::addr_of!(MODS))[place].as_ref().and_then(|mod_| mod_.frame) { frame(); } }
 }
 /// Returns whether one of them wants the key for itself.
 pub unsafe fn key(code: i32, meta: i32, typing: i32) -> bool {
-    (0..MOST).any(|place| (*ptr::addr_of!(PLUGINS))[place].as_ref().and_then(|plugin| plugin.key).is_some_and(|key| key(code, meta, typing) != 0))
+    (0..MOST).any(|place| (*ptr::addr_of!(MODS))[place].as_ref().and_then(|mod_| mod_.key).is_some_and(|key| key(code, meta, typing) != 0))
 }

@@ -78,7 +78,7 @@ fn meets(have: &Version, rule: &str) -> Option<bool> {
     })
 }
 
-/// A rule from plugin.json: a text whose conditions all count, or a list of which one is enough.
+/// A rule from mod.json: a text whose conditions all count, or a list of which one is enough.
 /// Gives the rule in words if this version does not fit, and an Err if the rule is not understood.
 pub fn check(have: Option<&str>, rule: &Value) -> Result<Option<String>, ()> {
     let one = std::slice::from_ref(rule);
@@ -86,7 +86,7 @@ pub fn check(have: Option<&str>, rule: &Value) -> Result<Option<String>, ()> {
     // Without a version there is nothing to compare, but mistakes still count.
     let version = have.and_then(parse);
     let other = parse("0").ok_or(())?;
-    // A plugin may call its versions what it likes. Then only `*` fits.
+    // A mod may call its versions what it likes. Then only `*` fits.
     let odd = have.filter(|_| version.is_none());
     if rules.is_empty() { return Err(()); }
     let (mut fits, mut words) = (false, Vec::new());

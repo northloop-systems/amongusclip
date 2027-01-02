@@ -11,13 +11,13 @@ Download `install.sh` and run `sh install.sh`. **Among Us** then appears in the 
 - Copy a lobby code by clicking it, and use Ctrl+C, Ctrl+X and Ctrl+V in text boxes. They take the whole text, since the game cannot select a part.
 - The game fills the window at any size and shape. A wide window shows more of the map to the sides.
 - Ctrl and `-`, `+` or `0` in a lobby or match change the size of the interface; it is remembered.
-- The plugin **Zoom** comes with it, and is off until you turn it on in the main menu's **Plugins**. Then Ctrl, Shift and `-`, `+` or `0` show more of the map.
+- The mod **Zoom** comes with it, and is off until you turn it on in the main menu's **Mods**. Then Ctrl, Shift and `-`, `+` or `0` show more of the map.
 - With Shift too, they change how much of the map shows. What is dark stays dark.
 - **Play with voice chat** in the menu entry's right-click menu, or `amongusclip --voice`, also starts [BetterCrewLink](#voice-chat).
 - `amongusclip --profile NAME` or **Choose a profile** in that right-click menu plays with [another account](#more-than-one-account), also at the same time.
 - `amongusclip --help` lists the options, such as `--practice` for an offline match.
 - New versions of Among Us, DroidBridge and this program are installed when you start it.
-- `sh install.sh --uninstall` removes everything except your saves and plugins.
+- `sh install.sh --uninstall` removes everything except your saves and mods.
 - Without internet you can still play locally and practise.
 - In the game: T opens the chat, Escape closes it, WASD also works in vents.
 
@@ -32,16 +32,16 @@ Right-click the menu entry and pick **Choose a profile**. There you can make ano
 
 With several profiles, starting the game asks which one to use, unless one is always used. The first one is called `main`.
 Each profile has its own Google account, save and settings in the game, and can run next to the others.
-They share the downloaded game, DroidBridge and the plugins, so another profile needs hardly any space.
+They share the downloaded game, DroidBridge and the mods, so another profile needs hardly any space.
 Updates wait until only one is running, and only one at a time can have voice chat.
 `--login`, `--logout` and `--uninstall` with `--profile` are about that profile; `--uninstall` then only removes its menu entry.
 
-## Plugins
+## Mods
 
-A plugin is one file, such as `hello.clip`. Put it into `~/.local/share/amongusclip/plugins`, and it is loaded into the game, even while that runs.
-Plugins can hook the game's methods, and change any of its files: Java code, native code, assets and the rest.
-**Plugins** in the main menu, next to Credits, says all about them and turns them on and off; `amongusclip --help` lists commands for that. A plugin can do everything that the game can, so only use those from people you trust.
-[docs/plugins.md](docs/plugins.md) says how to use and write them, and [examples/hello](examples/hello) is one.
+A mod is one file, such as `hello.clip`. Put it into `~/.local/share/amongusclip/mods`, and it is loaded into the game, even while that runs.
+Mods can hook the game's methods, and change any of its files: Java code, native code, assets and the rest.
+**Mods** in the main menu, next to Credits, says all about them and turns them on and off; `amongusclip --help` lists commands for that. A mod can do everything that the game can, so only use those from people you trust.
+[docs/mods.md](docs/mods.md) says how to use and write them, and [examples/hello](examples/hello) is one.
 
 ## Voice chat
 
@@ -59,12 +59,12 @@ If a game update changes something that voice chat needs, a message says so when
 
 | Place | Contents |
 | --- | --- |
-| `patch` | changes to the running game: keyboard controls, chat keys, interface size, the mod stamp, practice and offline start, what voice chat needs to know, loading plugins with their hooks, and their page in the main menu |
+| `patch` | changes to the running game: keyboard controls, chat keys, interface size, the mod stamp, practice and offline start, what voice chat needs to know, loading mods with their hooks, and their page in the main menu |
 | `patches` | changes to the game's files, if there are any |
-| `plugins` | the plugins that come with it, which are off at first |
+| `mods` | the mods that come with it, which are off at first |
 | `src/bridge.rs` | how DroidBridge is started for the game: its signer, servers and patch |
 | `src/voice.rs` | the helper process for BetterCrewLink, and its download |
-| `src/plugins.rs` | which plugins the game gets, what they need, their file patches, and its copies of them |
+| `src/mods.rs` | which mods the game gets, what they need, their file patches, and its copies of them |
 | `src/profile.rs` | profiles, and who may change the files they share |
 | `src/google.rs` | the optional, unofficial Google sign-in |
 | `src/game.rs`, `src/runtime.rs`, `src/update.rs` | downloads and updates of the game, DroidBridge and this program |

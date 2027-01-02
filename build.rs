@@ -1,4 +1,4 @@
-//! Builds patch/ and plugins/ for the game's processor, and collects patches/. It needs
+//! Builds patch/ and mods/ for the game's processor, and collects patches/. It needs
 //! `rustup target add aarch64-linux-android`, but no Android tools.
 use std::{env, fs, path::Path, process::Command};
 
@@ -22,9 +22,9 @@ fn main() {
     file_patches(Path::new(&out));
     let out = Path::new(&out);
     library("patch", "patch/lib.rs", &out.join("patch.so"));
-    // Plugins that come with the program.
-    println!("cargo:rerun-if-changed=plugins");
-    library("zoom", "plugins/zoom/plugin.rs", &out.join("zoom.so"));
+    // Mods that come with the program.
+    println!("cargo:rerun-if-changed=mods");
+    library("zoom", "mods/zoom/zoom.rs", &out.join("zoom.so"));
 }
 
 fn library(name: &str, source: &str, out: &Path) {

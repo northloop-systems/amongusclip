@@ -1,4 +1,4 @@
-//! Plugins that are one file, NAME.clip: a zip with plugin.json and the rest. Each
+//! Mods that are one file, NAME.clip: a zip with mod.json and the rest. Each
 //! is unpacked once into a folder of its own, out of the player's sight.
 use crate::{private_dir, Result};
 use std::{collections::HashSet, fs, io::{self, Read}, os::unix::fs::MetadataExt, path::{Path, PathBuf}};
@@ -7,13 +7,13 @@ pub const EXTENSION: &str = "clip";
 const LARGEST: u64 = 256 << 20;
 const MOST: usize = 1000;
 
-pub fn cache(data: &Path) -> PathBuf { data.join("plugin-files") }
+pub fn cache(data: &Path) -> PathBuf { data.join("mod-files") }
 pub fn is_one(file: &Path) -> bool {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     !name.starts_with('.') && file.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION)) && file.is_file()
 }
 
-/// The folder with what is in a plugin. A changed file gets a new one, so nothing changes in there.
+/// The folder with what is in a mod. A changed file gets a new one, so nothing changes in there.
 pub fn unpack(data: &Path, file: &Path) -> std::result::Result<PathBuf, String> {
     let about = fs::metadata(file).map_err(|_| "it cannot be read")?;
     let root = cache(data);
@@ -30,7 +30,7 @@ pub fn unpack(data: &Path, file: &Path) -> std::result::Result<PathBuf, String> 
         Ok(())
     })();
     if part.exists() { let _ = fs::remove_dir_all(&part); }
-    done.map(|()| to).map_err(|error| format!("it is damaged or not a plugin: {error}"))
+    done.map(|()| to).map_err(|error| format!("it is damaged or not a mod: {error}"))
 }
 fn extract(file: &Path, to: &Path) -> Result<()> {
     let mut zip = zip::ZipArchive::new(io::BufReader::new(fs::File::open(file)?))?;
@@ -47,7 +47,7 @@ fn extract(file: &Path, to: &Path) -> Result<()> {
     }
     Ok(())
 }
-/// Remove the folders of plugins that are gone.
+/// Remove the folders of mods that are gone.
 pub fn tidy(data: &Path, used: &HashSet<PathBuf>) {
     for entry in fs::read_dir(cache(data)).into_iter().flatten().flatten() {
         let path = entry.path();

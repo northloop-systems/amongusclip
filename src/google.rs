@@ -89,7 +89,7 @@ pub fn mint(store: &Path, path: &Path) -> Result<()> {
 }
 /// What DroidBridge passes on to the game. An account that never played on
 /// Android has no Play Games profile, and without a picture address the game's
-/// plugin fails and its sign-in never ends. So such a player gets a plain one.
+/// mod fails and its sign-in never ends. So such a player gets a plain one.
 fn credentials(identity: &str, email: &str, account: &str, me: &serde_json::Value) -> String {
     let or = |name: &str, other| me[name].as_str().filter(|value| !value.trim().is_empty()).unwrap_or(other).to_string();
     let mut text = String::new();

@@ -1,4 +1,4 @@
-//! tests/plugins.rs builds and runs this.
+//! tests/mods.rs builds and runs this.
 use draw::*;
 
 fn count(dots: &[Color], color: Color) -> usize { dots.iter().filter(|dot| **dot == color).count() }

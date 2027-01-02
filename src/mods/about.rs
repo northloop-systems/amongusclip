@@ -1,16 +1,16 @@
-//! What a plugin says about itself in plugin.json, which is like the fabric.mod.json
+//! What a mod says about itself in mod.json, which is like the fabric.mod.json
 //! of Fabric's mods for Minecraft:
 //! https://wiki.fabricmc.net/documentation:fabric_mod_json_spec
 use super::versions;
 use serde_json::{json, Value};
 use std::{fs, io::Read, path::{Path, PathBuf}};
 
-/// What is not a plugin but can be depended on.
+/// What is not a mod but can be depended on.
 pub const BUILT_IN: [(&str, &str); 3] = [("amongus", "Among Us"), ("amongusclip", "AmongUsClip"), ("droidbridge", "DroidBridge")];
 const ICON_LARGEST: u64 = 512 << 10;
 type Checked<T> = Result<T, String>;
 
-/// How another plugin, or what is built in, matters to a plugin.
+/// How another mod, or what is built in, matters to a mod.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind { Depends, Recommends, Suggests, Breaks, Conflicts }
 #[derive(Clone, Debug, PartialEq)]
@@ -31,18 +31,18 @@ pub struct About {
 /// As in Fabric, but a single letter is fine too.
 fn good_id(id: &str) -> bool { (1..=64).contains(&id.len()) && id.starts_with(|c: char| c.is_ascii_lowercase()) && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-".contains(&b)) }
 
-/// Read plugin.json. Plugins for AmongUsClip before 0.5.13 have a plugin.txt instead, with lines such as `api=1`.
+/// Read mod.json. Mods for AmongUsClip before 0.5.13 have a plugin.txt instead, with lines such as `api=1`.
 pub fn read(dir: &Path) -> Checked<About> {
-    let file = dir.join("plugin.json");
+    let file = super::part(dir, "mod.json");
     if !file.exists() { return old(dir); }
-    let text = fs::read_to_string(file).map_err(|_| "its plugin.json cannot be read")?;
-    let json: Value = serde_json::from_str(&text).map_err(|error| format!("its plugin.json has a mistake: {error}"))?;
-    if !json.is_object() { return Err("its plugin.json has to start with {".into()); }
+    let text = fs::read_to_string(file).map_err(|_| "its mod.json cannot be read")?;
+    let json: Value = serde_json::from_str(&text).map_err(|error| format!("its mod.json has a mistake: {error}"))?;
+    if !json.is_object() { return Err("its mod.json has to start with {".into()); }
     let mut about = About { api: 1, ..About::default() };
-    for (to, what) in [(&mut about.id, "id"), (&mut about.version, "version")] { *to = json[what].as_str().map(str::trim).filter(|text| !text.is_empty()).ok_or(format!("its plugin.json has no \"{what}\""))?.into(); }
+    for (to, what) in [(&mut about.id, "id"), (&mut about.version, "version")] { *to = json[what].as_str().map(str::trim).filter(|text| !text.is_empty()).ok_or(format!("its mod.json has no \"{what}\""))?.into(); }
     if !good_id(&about.id) { return Err("its id has to start with a-z, and have only a-z, 0-9, - and _, at most 64".into()); }
     if BUILT_IN.iter().any(|known| known.0 == about.id) { return Err(format!("its id cannot be {}", about.id)); }
-    if !json["api"].is_null() { about.api = json["api"].as_u64().ok_or("the \"api\" in its plugin.json has to be a number")?; }
+    if !json["api"].is_null() { about.api = json["api"].as_u64().ok_or("the \"api\" in its mod.json has to be a number")?; }
     about.rules = rules(&json)?;
     // Nothing from here on stops it from working.
     let mut wrong = Vec::new();
@@ -69,7 +69,7 @@ pub fn read(dir: &Path) -> Checked<About> {
     Ok(about)
 }
 fn old(dir: &Path) -> Checked<About> {
-    let text = fs::read_to_string(dir.join("plugin.txt")).map_err(|_| "it has no plugin.json")?;
+    let text = fs::read_to_string(dir.join("plugin.txt")).map_err(|_| "it has no mod.json")?;
     let value = |name: &str| text.lines().filter_map(|line| line.split_once('=')).find(|(key, _)| key.trim() == name).map(|(_, value)| value.trim()).filter(|value| !value.is_empty());
     let text = |name: &str| value(name).unwrap_or_default().to_string();
     let games = value("game").map(|games| json!({"depends": {"amongus": games.split(',').map(str::trim).collect::<Vec<_>>()}}));
@@ -81,9 +81,9 @@ fn old(dir: &Path) -> Checked<About> {
 fn rules(json: &Value) -> Checked<Vec<Rule>> {
     let mut found = Vec::new();
     for (what, kind) in [("depends", Kind::Depends), ("recommends", Kind::Recommends), ("suggests", Kind::Suggests), ("breaks", Kind::Breaks), ("conflicts", Kind::Conflicts)] {
-        let all = match &json[what] { Value::Null => continue, Value::Object(all) => all, _ => return Err(format!("the \"{what}\" in its plugin.json has to be in {{ }}")) };
+        let all = match &json[what] { Value::Null => continue, Value::Object(all) => all, _ => return Err(format!("the \"{what}\" in its mod.json has to be in {{ }}")) };
         for (id, versions) in all {
-            if !good_id(id) { return Err(format!("the \"{what}\" in its plugin.json has something that is not an id")); }
+            if !good_id(id) { return Err(format!("the \"{what}\" in its mod.json has something that is not an id")); }
             versions::check(None, versions).map_err(|()| format!("the version of {id} in its \"{what}\" is not understood"))?;
             found.push(Rule { kind, id: id.clone(), versions: versions.clone() });
         }
@@ -109,7 +109,7 @@ fn proper(what: &str, value: &str) -> bool {
     }
 }
 
-/// A picture in the plugin's folder: its path, or several by their sizes.
+/// A picture in the mod's folder: its path, or several by their sizes.
 fn icon(dir: &Path, json: &Value) -> Checked<Option<PathBuf>> {
     let path = match json {
         Value::Null => return Ok(None),

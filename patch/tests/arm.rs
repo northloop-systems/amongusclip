@@ -1,4 +1,4 @@
-//! tests/plugins.rs builds and runs this.
+//! tests/mods.rs builds and runs this.
 use arm::*;
 
 const PC: u64 = 0x7000_1234_5678;

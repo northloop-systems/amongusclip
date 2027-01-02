@@ -1,11 +1,11 @@
-//! The page for plugins in the main menu, and its button next to the one for the
+//! The page for mods in the main menu, and its button next to the one for the
 //! credits, where the game has one to quit on a PC. Both are copies of the game's
-//! own. AmongUsClip's src/plugins.rs says what is on the page, and turns plugins
+//! own. AmongUsClip's src/mods.rs says what is on the page, and turns mods
 //! on and off when this asks for it.
-use crate::{draw, il2cpp::*, log, make::*, plugins, scale::{get, read, set, unity, Only}, Handle};
+use crate::{draw, il2cpp::*, log, make::*, mods, scale::{get, read, set, unity, Only}, Handle};
 use core::{ffi::CStr, ptr};
 
-/// So many plugins fit on the list at once.
+/// So many mods fit on the list at once.
 const ROWS: usize = 5;
 /// Numbers of the buttons, after those of the rows. The last ones are for links.
 const OPEN: usize = ROWS;
@@ -35,7 +35,7 @@ const ROW: f32 = LIST - SIDE - GAP - BAR - 0.08;
 static mut MENU: Only = Only::new(c"MainMenuManager");
 static mut BUTTON: u32 = 0;
 static mut PAGE: u32 = 0;
-/// How many plugins there are, and the one in the first row.
+/// How many mods there are, and the one in the first row.
 static mut COUNT: usize = 0;
 static mut FROM: usize = 0;
 /// Whether the mouse holds the scroll bar.
@@ -47,7 +47,7 @@ const NONE: Row = Row { object: 0, text: 0, icon: 0, switch: 0, on: 0, off: 0 };
 static mut LINES: [Row; ROWS] = [NONE; ROWS];
 static mut LINKED: [u32; LINKS] = [0; LINKS];
 static mut NOTE: u32 = 0;
-/// The labels and the icon for the details of one plugin.
+/// The labels and the icon for the details of one mod.
 static mut HEAD: u32 = 0;
 static mut ABOUT: u32 = 0;
 static mut ICON: u32 = 0;
@@ -56,15 +56,15 @@ static mut LINE: u32 = 0;
 static mut SHOW: u32 = 0;
 /// The scroll bar: its way, and what moves on it.
 static mut SCROLL: [u32; 2] = [0; 2];
-/// The id of a plugin.
+/// The id of a mod.
 type Id = [u8; 72];
-/// What was asked for, until it is so: the plugin, and whether it should be on.
+/// What was asked for, until it is so: the mod, and whether it should be on.
 #[derive(Clone, Copy)]
 struct Wish { id: Id, on: bool, left: u32 }
 static mut WISH: Option<Wish> = None;
-/// The ids of the plugins in the rows, and whether they are on.
+/// The ids of the mods in the rows, and whether they are on.
 static mut SHOWN: [(Id, bool); ROWS] = [([0; 72], false); ROWS];
-/// The plugin whose details show, and its place on the list.
+/// The mod whose details show, and its place on the list.
 static mut CHOSEN: (Id, usize) = ([0; 72], 0);
 /// Its contacts that are links.
 static mut TARGETS: [[u8; 24]; LINKS] = [[0; 24]; LINKS];
@@ -102,20 +102,20 @@ pub unsafe fn frame(number: usize) {
     let clicked = pressed();
     if kept(BUTTON).is_none() && FAILED < 20 && number % 30 == 0 && enter().is_none() {
         FAILED += 1;
-        if FAILED == 20 { log(c"no page for plugins: the menu has changed"); }
+        if FAILED == 20 { log(c"no page for mods: the menu has changed"); }
     }
     // The game hides its own on a phone. The copy can still do that in its first frame.
     if number % 30 == 1 { if let Some(button) = kept(BUTTON) { let _ = show(button, true); } }
-    if clicked == Some(OPEN) { if is_open() { close(); } else if open().is_none() { log(c"the page for plugins does not open"); close(); } }
+    if clicked == Some(OPEN) { if is_open() { close(); } else if open().is_none() { log(c"the page for mods does not open"); close(); } }
     if !is_open() { return; }
     if other() { close(); return; }
     match clicked {
-        Some(FOLDER) => { let _ = plugins::want(&[b"show folder"]); }
+        Some(FOLDER) => { let _ = mods::want(&[b"show folder"]); }
         Some(row) if row < ROWS => CHOSEN = (SHOWN[row].0, FROM + row),
         Some(at) if (SWITCH..LINK).contains(&at) => toggle(at - SWITCH),
         Some(at) if (LINK..LINK + LINKS).contains(&at) => {
             let to = long(&*(&raw const TARGETS[at - LINK]));
-            if !to.is_empty() { let _ = plugins::want(&[b"open ", long(&*(&raw const CHOSEN.0)), b" ", to]); }
+            if !to.is_empty() { let _ = mods::want(&[b"open ", long(&*(&raw const CHOSEN.0)), b" ", to]); }
         }
         _ => {}
     }
@@ -178,12 +178,12 @@ unsafe fn enter() -> Option<()> {
     let model = menu_part(c"quitButton")?;
     let object = button(model, get(get(model, c"get_transform")?, c"get_parent")?, OPEN)?;
     let finish = || {
-        write(object, &[b"Plugins"])?;
+        write(object, &[b"Mods"])?;
         show(object, true)?;
         remember(&mut *(&raw mut BUTTON), object)
     };
     if finish().is_none() { let _ = destroy(object); return None; }
-    log(c"page for plugins ready");
+    log(c"page for mods ready");
     Some(())
 }
 unsafe fn is_open() -> bool { kept(PAGE).is_some_and(|page| is(page, c"get_activeSelf") == Some(true)) }
@@ -229,7 +229,7 @@ unsafe fn arrange(page: Handle) -> Option<()> {
     let title = part(page, c"Header/Text_TMP")?;
     without(title, c"TextTranslatorTMP")?;
     without(title, c"AspectPosition")?;
-    write(title, &[b"Plugins"])?;
+    write(title, &[b"Mods"])?;
     remember(&mut *(&raw mut TITLE), title)?;
     let line = part(page, c"Divider")?;
     without(line, c"AspectScaledAsset")?;
@@ -337,15 +337,15 @@ unsafe fn room() -> Option<[f32; 2]> {
     Some([(left + right) / 2.0 - read::<[f32; 3]>(page, c"get_position")?[0], (right - left).max(1.0)])
 }
 
-/// Ask for a plugin to be turned on or off.
+/// Ask for a mod to be turned on or off.
 unsafe fn toggle(row: usize) {
     let (id, on) = SHOWN[row];
     // Without a proper id there is nothing to call it.
     if matches!(id[0], 0 | b'?') || WISH.is_some() { return; }
     // It shows at once, and for a while even if nothing happens.
-    if plugins::want(&[if on { b"off " } else { b"on " }, long(&id)]).is_some() { WISH = Some(Wish { id, on: !on, left: 180 }); }
+    if mods::want(&[if on { b"off " } else { b"on " }, long(&id)]).is_some() { WISH = Some(Wish { id, on: !on, left: 180 }); }
 }
-/// A plugin, as src/plugins.rs describes it in a line.
+/// A mod, as src/mods.rs describes it in a line.
 struct Item<'a> { id: &'a [u8], on: bool, name: &'a [u8], by: &'a [u8], note: &'a [u8], icon: &'a [u8], description: &'a [u8], license: &'a [u8], who: &'a [u8], contacts: [[&'a [u8]; 3]; LINKS], contact_count: usize }
 impl<'a> Item<'a> {
     fn new(line: &'a [u8]) -> Self {
@@ -367,10 +367,10 @@ impl Room {
     }
 }
 
-/// Show what src/plugins.rs says.
+/// Show what src/mods.rs says.
 unsafe fn fill() -> Option<()> {
     static mut TEXT: [u8; 1 << 17] = [0; 1 << 17];
-    let text = plugins::shown(&mut *(&raw mut TEXT)).unwrap_or_default();
+    let text = mods::shown(&mut *(&raw mut TEXT)).unwrap_or_default();
     let mut lines = text.split(|b| *b == b'\n').filter(|line| !line.is_empty());
     let folder = lines.next();
     let [middle, wide] = room()?;
@@ -391,14 +391,14 @@ unsafe fn fill() -> Option<()> {
     let note = kept(NOTE)?;
     if COUNT == 0 { room.lay(note, [0.0, 0.4], [WIDE, 1.2], 2.9, CENTER)?; } else { room.lay(note, [-1.0, TOP + 0.3], [WIDE - 2.0, 0.55], 1.75, LEFT)?; }
     match folder {
-        None => write(note, &[b"AmongUsClip was started without plugins this time"])?,
-        Some(folder) if COUNT == 0 => write(note, &[b"You have no plugins yet.\n<size=65%><color=#A9D3CB>Put them into ", folder, b"</color></size>"])?,
-        Some(_) => write(note, &[b"<color=#A9D3CB>Only use plugins from people you trust:\nthey can do everything the game can.</color>"])?,
+        None => write(note, &[b"AmongUsClip was started without mods this time"])?,
+        Some(folder) if COUNT == 0 => write(note, &[b"You have no mods yet.\n<size=65%><color=#A9D3CB>Put them into ", folder, b"</color></size>"])?,
+        Some(_) => write(note, &[b"<color=#A9D3CB>Only use mods from people you trust:\nthey can do everything the game can.</color>"])?,
     }
     let object = kept(SHOW)?;
     show(object, folder.is_some())?;
     place(object, if COUNT == 0 { room.at(0.0, -0.5) } else { room.at((LIST - WIDE) / 2.0, LOW) }, [room.size; 2])?;
-    caption(object, LIST, 2.4, &[b"Open plugins folder"])?;
+    caption(object, LIST, 2.4, &[b"Open mods folder"])?;
     paint(object, true)
 }
 /// The text in the middle of a button.
@@ -469,7 +469,7 @@ unsafe fn header(middle: f32, wide: f32) -> Option<()> {
     let ([_, y, z], [x, tall, _]) = (read::<[f32; 3]>(transform, c"get_localPosition")?, read::<[f32; 3]>(transform, c"get_localScale")?);
     place(line, [middle, y, z], [if half > 0.01 { x * wide / 2.0 / half } else { x }, tall])
 }
-/// Show a plugin's switch, and say whether it is on or about to be.
+/// Show a mod's switch, and say whether it is on or about to be.
 unsafe fn switch(row: usize, item: &Item, at: [f32; 3], size: f32) -> Option<bool> {
     let (id, mut on) = (short(item.id), item.on);
     SHOWN[row] = (id, on);
@@ -486,7 +486,7 @@ unsafe fn switch(row: usize, item: &Item, at: [f32; 3], size: f32) -> Option<boo
     paint(object, on)?;
     Some(on)
 }
-/// All about one plugin.
+/// All about one mod.
 unsafe fn details(item: &Item, room: Room) -> Option<()> {
     const ICON_WIDE: f32 = 0.8;
     const UPPER: f32 = TOP - 0.16 - ICON_WIDE / 2.0;
@@ -545,11 +545,11 @@ unsafe fn icon_of(file: &[u8]) -> Option<Handle> {
     if let Some(sprite) = kept(known[at].1) { if let Some(texture) = get(sprite, c"get_texture") { let _ = destroy(texture); } let _ = destroy(sprite); }
     if known[at].1 != 0 { release(known[at].1); }
     known[at] = (name, 0);
-    let Some(sprite) = plugins::file(file, &mut *(&raw mut FILE)).and_then(|file| png(file, 1.0)) else { return clip(); };
+    let Some(sprite) = mods::file(file, &mut *(&raw mut FILE)).and_then(|file| png(file, 1.0)) else { return clip(); };
     known[at].1 = keep(sprite)?;
     Some(sprite)
 }
-/// A row of a plugin that is off is darker.
+/// A row of a mod that is off is darker.
 unsafe fn paint(object: Handle, on: bool) -> Option<()> {
     let shade = if on { [1.0f32; 4] } else { [0.55, 0.55, 0.55, 1.0] };
     set(component(part(object, c"Inactive")?, unity(c"SpriteRenderer")?)?, c"set_color", shade)?;

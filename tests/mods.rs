@@ -1,4 +1,4 @@
-//! Builds the parts of plugins that are for the game's processor.
+//! Builds the parts of mods that are for the game's processor.
 use std::{path::{Path, PathBuf}, process::Command};
 
 fn rustc() -> Command {
@@ -26,13 +26,13 @@ fn run(part: &str) {
     assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stdout));
 }
 
-/// With the command from docs/plugins.md.
+/// With the command from docs/mods.md.
 #[test]
 fn the_example_can_be_built() {
-    let guide = include_str!("../docs/plugins.md");
-    let command = guide.lines().find_map(|line| line.trim().strip_prefix("rustc ")).unwrap().split_once(" plugin.rs").unwrap().0;
-    let plugin = out("hello.so");
-    let done = rustc().args(command.split(' ').filter(|part| *part != "--edition=2021")).args(["examples/hello/plugin.rs", "-Dwarnings", "-Astatic_mut_refs", "-o"]).arg(&plugin).output().unwrap();
+    let guide = include_str!("../docs/mods.md");
+    let command = guide.lines().find_map(|line| line.trim().strip_prefix("rustc ")).unwrap().split_once(" hello.rs").unwrap().0;
+    let mod_ = out("hello.so");
+    let done = rustc().args(command.split(' ').filter(|part| *part != "--edition=2021")).args(["examples/hello/hello.rs", "-Dwarnings", "-Astatic_mut_refs", "-o"]).arg(&mod_).output().unwrap();
     assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
-    assert_eq!(std::fs::read(plugin).unwrap()[16..20], [3, 0, 183, 0]);
+    assert_eq!(std::fs::read(mod_).unwrap()[16..20], [3, 0, 183, 0]);
 }

@@ -127,61 +127,61 @@ fn a_new_game_that_crashes_is_put_aside() {
 }
 
 #[test]
-fn plugins_are_listed_and_blamed_for_crashes() {
-    let home = Home::new("plugins");
+fn mods_are_listed_and_blamed_for_crashes() {
+    let home = Home::new("mods");
     let (old, new) = (home.runtime("1.0.0"), home.runtime("1.1.0"));
-    assert!(home.good(&["--plugins"]).ends_with("plugins:\n  zoom (Zoom 1.0 by AmongUsClip): off, comes with AmongUsClip\n"));
-    let plugin = home.data().join("plugins/hello");
-    fs::create_dir_all(&plugin).unwrap();
-    fs::write(plugin.join("plugin.json"), r#"{"id": "hello", "version": "1.0", "name": "Hello", "authors": ["Me"], "depends": {"droidbridge": ">=1.0"}}"#).unwrap();
-    assert!(home.good(&["--plugins"]).contains("hello (Hello 1.0 by Me): not usable: it has neither a plugin.so nor a .ddbpatch file"));
-    fs::write(plugin.join("plugin.so"), b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x03\0\xb7\0").unwrap();
-    assert!(home.good(&["--plugins"]).contains("hello (Hello 1.0 by Me): on\n"));
+    assert!(home.good(&["--mods"]).ends_with("mods:\n  zoom (Zoom 1.0 by AmongUsClip): off, comes with AmongUsClip\n"));
+    let mod_ = home.data().join("mods/hello");
+    fs::create_dir_all(&mod_).unwrap();
+    fs::write(mod_.join("mod.json"), r#"{"id": "hello", "version": "1.0", "name": "Hello", "authors": ["Me"], "depends": {"droidbridge": ">=1.0"}}"#).unwrap();
+    assert!(home.good(&["--mods"]).contains("hello (Hello 1.0 by Me): not usable: it has neither a mod.so nor a .ddbpatch file"));
+    fs::write(mod_.join("mod.so"), b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x03\0\xb7\0").unwrap();
+    assert!(home.good(&["--mods"]).contains("hello (Hello 1.0 by Me): on\n"));
 
     let package = home.package(7, SIGNER);
     fs::write(new.join("end"), "3").unwrap();
     let error = home.bad(&["--no-update", "--practice", "--file", &package]);
-    assert!(error.contains("One of your plugins may be the reason"), "{error}");
+    assert!(error.contains("One of your mods may be the reason"), "{error}");
     assert!(!new.join("rejected").exists() && !old.join("ran").exists());
     // Without them it is the fault of the new DroidBridge.
-    home.good(&["--no-update", "--practice", "--no-plugins"]);
+    home.good(&["--no-update", "--practice", "--no-mods"]);
     assert!(new.join("rejected").exists() && old.join("ran").exists());
 
-    home.good(&["--plugin-off", "hello"]);
-    assert!(home.good(&["--plugins"]).contains("hello (Hello 1.0 by Me): off\n"));
-    assert!(home.bad(&["--plugin-on", "bye"]).contains("There is no plugin bye"));
+    home.good(&["--mod-off", "hello"]);
+    assert!(home.good(&["--mods"]).contains("hello (Hello 1.0 by Me): off\n"));
+    assert!(home.bad(&["--mod-on", "bye"]).contains("There is no mod bye"));
 }
 
 #[test]
 fn the_zoom_comes_with_it_and_is_off_at_first() {
     let home = Home::new("zoom");
-    let says = |what: &str| { let all = home.good(&["--plugins"]); assert!(all.contains(&format!("  zoom (Zoom 1.0 by AmongUsClip): {what}, comes with AmongUsClip\n")), "{all}"); };
+    let says = |what: &str| { let all = home.good(&["--mods"]); assert!(all.contains(&format!("  zoom (Zoom 1.0 by AmongUsClip): {what}, comes with AmongUsClip\n")), "{all}"); };
     says("off");
-    home.good(&["--plugin-on", "zoom"]);
+    home.good(&["--mod-on", "zoom"]);
     says("on");
     // A crash is not its fault, so a new DroidBridge is still put aside.
     let (old, new) = (home.runtime("1.0.0"), home.runtime("1.1.0"));
     fs::write(new.join("end"), "3").unwrap();
     home.good(&["--no-update", "--practice", "--file", &home.package(7, SIGNER)]);
     assert!(new.join("rejected").exists() && old.join("ran").exists());
-    home.good(&["--plugin-off", "zoom"]);
+    home.good(&["--mod-off", "zoom"]);
     says("off");
     // Someone's own takes its place.
-    let plugin = home.data().join("plugins/mine");
-    fs::create_dir_all(&plugin).unwrap();
-    fs::write(plugin.join("plugin.json"), r#"{"id": "zoom", "version": "9"}"#).unwrap();
-    fs::write(plugin.join("plugin.so"), b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x03\0\xb7\0").unwrap();
-    assert!(home.good(&["--plugins"]).ends_with("plugins:\n  zoom (zoom 9): on\n"));
+    let mod_ = home.data().join("mods/mine");
+    fs::create_dir_all(&mod_).unwrap();
+    fs::write(mod_.join("mod.json"), r#"{"id": "zoom", "version": "9"}"#).unwrap();
+    fs::write(mod_.join("mod.so"), b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x03\0\xb7\0").unwrap();
+    assert!(home.good(&["--mods"]).ends_with("mods:\n  zoom (zoom 9): on\n"));
 }
 
 #[test]
-fn plugins_change_the_games_files() {
-    let home = Home::new("plugin-files");
+fn mods_change_the_games_files() {
+    let home = Home::new("mod-files");
     let runtime = home.runtime("1.0.0");
-    let plugin = home.data().join("plugins/files");
-    fs::create_dir_all(&plugin).unwrap();
-    fs::write(plugin.join("plugin.json"), r#"{"id": "files", "version": "1.0", "depends": {"droidbridge": "1.0.x"}}"#).unwrap();
-    let mut patch = zip::ZipWriter::new(fs::File::create(plugin.join("a.ddbpatch")).unwrap());
+    let mod_ = home.data().join("mods/files");
+    fs::create_dir_all(&mod_).unwrap();
+    fs::write(mod_.join("mod.json"), r#"{"id": "files", "version": "1.0", "depends": {"droidbridge": "1.0.x"}}"#).unwrap();
+    let mut patch = zip::ZipWriter::new(fs::File::create(mod_.join("a.ddbpatch")).unwrap());
     patch.start_file("patch", zip::write::SimpleFileOptions::default()).unwrap();
     std::io::Write::write_all(&mut patch, b"version_code=7\nadd 00 base.apk/x\n").unwrap();
     patch.finish().unwrap();
@@ -200,7 +200,7 @@ fn plugins_change_the_games_files() {
     assert!(last("patched").ends_with("/000-files.ddbpatch"), "{}", last("patched"));
     assert!(last("ran").contains("/games/7/1-0-0-"), "{}", last("ran"));
     assert_eq!(copies().len(), 2);
-    assert!(home.good(&["--plugin-off", "files"]).contains("needs a new start of the game"));
+    assert!(home.good(&["--mod-off", "files"]).contains("needs a new start of the game"));
     home.good(&["--no-update", "--practice"]);
     assert!(last("ran").contains("/games/7/1-0-0/") || last("ran").contains("/games/7/1-0-0 "));
 }

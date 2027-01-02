@@ -1,5 +1,5 @@
 //! Profiles: each has its own save, Google account, settings and logs, so that
-//! several can play at once. They share the game, DroidBridge and the plugins.
+//! several can play at once. They share the game, DroidBridge and the mods.
 use crate::Result;
 use std::{fs, path::{Path, PathBuf}};
 

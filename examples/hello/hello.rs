@@ -1,10 +1,10 @@
-//! An example of a plugin for AmongUsClip: it adds a line to the version in the
+//! An example of a mod for AmongUsClip: it adds a line to the version in the
 //! corner of the main menu, and F8 says how often that happened.
 #![no_std]
 use core::{ffi::{c_char, c_void, CStr}, mem::transmute, ptr};
 
 type Handle = *mut c_void;
-/// As in clip_plugin.h.
+/// As in clip_mod.h.
 #[repr(C)]
 pub struct Clip {
     version: i32,
@@ -35,7 +35,7 @@ unsafe extern "C" fn version_start(this: Handle, method: Handle) {
     let _ = greet(this);
     SHOWN += 1;
 }
-/// `version.text.text += "\nHello from a plugin"`, in C#.
+/// `version.text.text += "\nHello from a mod"`, in C#.
 unsafe fn greet(version: Handle) -> Option<()> {
     let clip = CLIP?;
     let found = |handle: Handle| (!handle.is_null()).then_some(handle);
@@ -52,14 +52,14 @@ unsafe fn greet(version: Handle) -> Option<()> {
     let before = call(method(class_of(label), c"get_text", 0)?, label, &[])?;
     let string = found((clip.find_class)(c"mscorlib.dll".as_ptr(), c"System".as_ptr(), c"String".as_ptr()))?;
     // Concat with two arguments exists for objects and for strings. Both do the same with strings.
-    let after = call(method(string, c"Concat", 2)?, ptr::null_mut(), &[before, new_text(c"\nHello from a plugin".as_ptr())])?;
+    let after = call(method(string, c"Concat", 2)?, ptr::null_mut(), &[before, new_text(c"\nHello from a mod".as_ptr())])?;
     call(method(class_of(label), c"set_text", 1)?, label, &[after])?;
     log(c"said hello in the menu");
     Some(())
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn clip_plugin_start(clip: &'static Clip) -> i32 {
+pub unsafe extern "C" fn clip_mod_start(clip: &'static Clip) -> i32 {
     CLIP = Some(clip);
     let class = (clip.find_class)(c"Assembly-CSharp.dll".as_ptr(), c"".as_ptr(), c"VersionShower".as_ptr());
     if class.is_null() { log(c"the menu has changed"); return 0; }
@@ -73,15 +73,15 @@ pub unsafe extern "C" fn clip_plugin_start(clip: &'static Clip) -> i32 {
 
 /// Returns 1 if the game should not see the key.
 #[no_mangle]
-pub unsafe extern "C" fn clip_plugin_key(code: i32, _meta: i32, _typing: i32) -> i32 {
+pub unsafe extern "C" fn clip_mod_key(code: i32, _meta: i32, _typing: i32) -> i32 {
     const F8: i32 = 138;
     if code != F8 { return 0; }
-    log(if SHOWN == 0 { c"F8: the menu did not open since this plugin started" } else { c"F8: the menu opened since this plugin started" });
+    log(if SHOWN == 0 { c"F8: the menu did not open since this mod started" } else { c"F8: the menu opened since this mod started" });
     1
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn clip_plugin_stop() { log(c"goodbye"); }
+pub unsafe extern "C" fn clip_mod_stop() { log(c"goodbye"); }
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! { loop {} }

@@ -4,7 +4,7 @@
     "name": "Zoom",
     "description": "Shows more of the map: Ctrl and Shift with minus, plus or zero. The light still hides what you cannot see.",
     "authors": ["AmongUsClip"],
-    "contact": { "sources": "https://github.com/northloop-systems/amongusclip/tree/main/plugins/zoom" },
+    "contact": { "sources": "https://github.com/northloop-systems/amongusclip/tree/main/mods/zoom" },
     "license": "MIT",
     "environment": "client"
 }

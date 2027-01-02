@@ -1,4 +1,4 @@
-//! Lets plugins put functions of their own in the place of the game's. The first
+//! Lets mods put functions of their own in the place of the game's. The first
 //! instruction of the game's function becomes a branch to a small slot near it,
 //! which jumps on. One instruction is written at once, so other threads can run
 //! the function meanwhile. All of this is for the main thread, between frames or
@@ -153,7 +153,7 @@ pub unsafe fn add(owner: usize, at: Handle, function: Handle, original: *mut Han
     if function.is_null() || original.is_null() { return Err(b"the function or the place for the original is null"); }
     let which = target(at.cast())?;
     let hooks = &mut *ptr::addr_of_mut!(HOOKS);
-    if hooks.iter().flatten().any(|hook| hook.owner == owner && hook.target == which) { return Err(b"this plugin hooks it already"); }
+    if hooks.iter().flatten().any(|hook| hook.owner == owner && hook.target == which) { return Err(b"this mod hooks it already"); }
     // Close the gaps, so that the order stays that of coming.
     let mut count = 0;
     for i in 0..hooks.len() { if hooks[i].is_some() { hooks.swap(i, count); count += 1; } }

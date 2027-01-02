@@ -1,5 +1,5 @@
 //! The size of the interface in the lobby and in a match: Ctrl and minus, plus
-//! or zero. How much of the map shows is a plugin of its own, plugins/zoom, which
+//! or zero. How much of the map shows is a mod of its own, mods/zoom, which
 //! makes the camera larger; what is here notices that and keeps its size.
 use crate::{il2cpp::*, Handle};
 use core::{arch::asm, ffi::CStr, ptr};
@@ -267,7 +267,7 @@ unsafe fn friends() -> Option<()> {
 pub unsafe fn apply(mut resized: bool) -> Option<()> {
     if !LOADED { LOADED = true; let _ = store(false); CHANGED = PERCENT != 100; }
     let hud = HUD.get()?;
-    // Larger if a plugin shows more of the map.
+    // Larger if a mod shows more of the map.
     let larger = read::<[f32; 3]>(get(alive(*field(hud, c"PlayerCam")?.cast::<Handle>())?, c"get_transform")?, c"get_localScale")?[0];
     if larger != 1.0 { CHANGED = true; }
     if !CHANGED { return None; }

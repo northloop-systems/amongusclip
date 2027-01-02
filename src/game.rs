@@ -1,6 +1,6 @@
 //! The Among Us package: where it comes from, whether it is genuine, and the
 //! prepared copies of it.
-use crate::{bridge, net, plugins, private_dir, progress::Progress, runtime::named, update::version, Result};
+use crate::{bridge, net, mods, private_dir, progress::Progress, runtime::named, update::version, Result};
 use sha2::{Digest, Sha256};
 use std::{fs, io::{self, Read}, path::{Path, PathBuf}, time::Duration};
 
@@ -9,7 +9,7 @@ const LARGEST: u64 = 1700 << 20;
 
 /// games/CODE holds the APKs and `name`; games/CODE/RUNTIME is prepared from them.
 pub struct Game { pub code: u64, pub name: String, dir: PathBuf }
-pub struct Ready { pub code: u64, pub name: String, pub apks: PathBuf, pub prepared: PathBuf, /** What plugins changed in it. */ pub applied: Vec<plugins::Applied> }
+pub struct Ready { pub code: u64, pub name: String, pub apks: PathBuf, pub prepared: PathBuf, /** What mods changed in it. */ pub applied: Vec<mods::Applied> }
 
 impl Ready {
     /// Whether this copy has been played before.
@@ -66,15 +66,15 @@ fn identity<'a>(patches: impl Iterator<Item = &'a [u8]>) -> String {
 /// AmongUsClip's own file patches for a version.
 fn own(all: &[FilePatch], code: u64) -> Vec<(String, Vec<u8>)> { all.iter().filter(|p| p.0 == code).map(|(_, name, data)| (name.to_string(), data.to_vec())).collect() }
 
-/// With what the plugins change, if they should and that works.
-fn prepare(data: &Path, game: &Game, runtime: &Path, plugins: bool, progress: &mut Progress) -> Result<Ready> {
-    if plugins {
-        let changes = plugins::patches(data, Some((game.code, &game.name, &named(runtime)))).and_then(|changes| if changes.is_empty() { Ok(None) } else { make(game, runtime, changes, progress).map(Some) });
-        match changes { Ok(None) => {} Ok(Some(ready)) => return Ok(ready), Err(error) => eprintln!("What the plugins change in the game's files is not used: {error}") }
+/// With what the mods change, if they should and that works.
+fn prepare(data: &Path, game: &Game, runtime: &Path, mods: bool, progress: &mut Progress) -> Result<Ready> {
+    if mods {
+        let changes = mods::patches(data, Some((game.code, &game.name, &named(runtime)))).and_then(|changes| if changes.is_empty() { Ok(None) } else { make(game, runtime, changes, progress).map(Some) });
+        match changes { Ok(None) => {} Ok(Some(ready)) => return Ok(ready), Err(error) => eprintln!("What the mods change in the game's files is not used: {error}") }
     }
     make(game, runtime, Vec::new(), progress)
 }
-fn make(game: &Game, runtime: &Path, changes: Vec<(plugins::Applied, Vec<u8>)>, progress: &mut Progress) -> Result<Ready> {
+fn make(game: &Game, runtime: &Path, changes: Vec<(mods::Applied, Vec<u8>)>, progress: &mut Progress) -> Result<Ready> {
     let (applied, more): (Vec<_>, Vec<_>) = changes.into_iter().unzip();
     let mut patches = own(bridge::FILE_PATCHES, game.code);
     patches.extend(applied.iter().zip(more).enumerate().map(|(i, (applied, content))| (format!("{i:03}-{}", applied.id), content)));
@@ -134,9 +134,9 @@ fn download(data: &Path, runtime: &Path, have: Option<&Game>, progress: &mut Pro
 }
 
 /// A game that is ready to run: the newest one that works.
-pub fn ensure(data: &Path, runtime: &Path, file: Option<&Path>, look: bool, plugins: bool, progress: &mut Progress) -> Result<Ready> {
+pub fn ensure(data: &Path, runtime: &Path, file: Option<&Path>, look: bool, mods: bool, progress: &mut Progress) -> Result<Ready> {
     private_dir(&data.join("games"))?;
-    if let Some(file) = file { return prepare(data, &install(data, runtime, file, progress)?, runtime, plugins, progress); }
+    if let Some(file) = file { return prepare(data, &install(data, runtime, file, progress)?, runtime, mods, progress); }
     let games = installed(data);
     if look || games.is_empty() {
         progress.say("Looking for a new Among Us");
@@ -148,7 +148,7 @@ pub fn ensure(data: &Path, runtime: &Path, file: Option<&Path>, look: bool, plug
     }
     let mut problem = None;
     for game in installed(data) {
-        match prepare(data, &game, runtime, plugins, progress) {
+        match prepare(data, &game, runtime, mods, progress) {
             Ok(ready) => {
                 if let Some(problem) = problem { eprintln!("{problem}\nUsing {} for now.", ready.name); }
                 if let Ok(icon) = icon(&ready.apks) { fs::write(data.join("icon.png"), icon)?; }

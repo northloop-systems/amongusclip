@@ -1,6 +1,6 @@
-/* The plugin interface of AmongUsClip, version 1. docs/plugins.md explains it. */
-#ifndef CLIP_PLUGIN_H
-#define CLIP_PLUGIN_H
+/* The mod interface of AmongUsClip, version 1. docs/mods.md explains it. */
+#ifndef CLIP_MOD_H
+#define CLIP_MOD_H
 #include <stdint.h>
 
 struct clip {
@@ -21,8 +21,8 @@ struct clip {
 };
 
 /* Write these yourself. Only the first one is needed. */
-__attribute__((visibility("default"))) int32_t clip_plugin_start(const struct clip *);
-__attribute__((visibility("default"))) void clip_plugin_frame(void);
-__attribute__((visibility("default"))) int32_t clip_plugin_key(int32_t code, int32_t meta, int32_t typing);
-__attribute__((visibility("default"))) void clip_plugin_stop(void);
+__attribute__((visibility("default"))) int32_t clip_mod_start(const struct clip *);
+__attribute__((visibility("default"))) void clip_mod_frame(void);
+__attribute__((visibility("default"))) int32_t clip_mod_key(int32_t code, int32_t meta, int32_t typing);
+__attribute__((visibility("default"))) void clip_mod_stop(void);
 #endif

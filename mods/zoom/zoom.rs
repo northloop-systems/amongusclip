@@ -1,5 +1,5 @@
 //! Shows more of the map: Ctrl and Shift with minus, plus or zero. Built into
-//! AmongUsClip, but a plugin like any other, so it can be turned off. It does nothing
+//! AmongUsClip, but a mod like any other, so it can be turned off. It does nothing
 //! to what others see, and the light still hides what this player cannot see.
 #![no_std]
 #![no_builtins]
@@ -12,7 +12,7 @@ use core::{ffi::{c_char, c_void, CStr}, ptr};
 use il2cpp::*;
 
 type Handle = *mut c_void;
-/// The start of what is in examples/clip_plugin.h.
+/// The start of what is in examples/clip_mod.h.
 #[repr(C)]
 pub struct Clip { version: i32, number: i32, name: *const c_char, log: unsafe extern "C" fn(*const Clip, *const c_char), symbol: unsafe extern "C" fn(*const c_char, *const c_char) -> Handle }
 static mut CLIP: Option<&Clip> = None;
@@ -25,16 +25,16 @@ static mut VIEW: i32 = 100;
 const WIDEST: i32 = 300;
 
 #[no_mangle]
-pub unsafe extern "C" fn clip_plugin_start(clip: &'static Clip) -> i32 { CLIP = Some(clip); 1 }
+pub unsafe extern "C" fn clip_mod_start(clip: &'static Clip) -> i32 { CLIP = Some(clip); 1 }
 #[no_mangle]
-pub unsafe extern "C" fn clip_plugin_frame() {
+pub unsafe extern "C" fn clip_mod_frame() {
     static mut FRAME: u32 = 0;
     FRAME = FRAME.wrapping_add(1);
     tasks();
     if FRAME % 10 == 0 { let _ = view(); }
 }
 #[no_mangle]
-pub unsafe extern "C" fn clip_plugin_key(code: i32, meta: i32, _typing: i32) -> i32 {
+pub unsafe extern "C" fn clip_mod_key(code: i32, meta: i32, _typing: i32) -> i32 {
     const CTRL: i32 = 0x1000;
     const SHIFT: i32 = 1;
     if meta & CTRL == 0 || meta & SHIFT == 0 { return 0; }
@@ -45,7 +45,7 @@ pub unsafe extern "C" fn clip_plugin_key(code: i32, meta: i32, _typing: i32) -> 
 }
 /// As the game made it.
 #[no_mangle]
-pub unsafe extern "C" fn clip_plugin_stop() { VIEW = 100; let _ = view(); }
+pub unsafe extern "C" fn clip_mod_stop() { VIEW = 100; let _ = view(); }
 
 unsafe fn unity(name: &CStr) -> Option<Handle> { class_in(c"UnityEngine.CoreModule.dll", c"UnityEngine", name) }
 unsafe fn get(object: Handle, name: &CStr) -> Option<Handle> { alive(call(class_of(object)?, object, name)?) }

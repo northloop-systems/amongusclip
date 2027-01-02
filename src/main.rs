@@ -8,7 +8,7 @@ mod licenses;
 mod menu;
 mod net;
 mod picker;
-mod plugins;
+mod mods;
 mod profile;
 mod progress;
 mod runtime;
@@ -31,10 +31,10 @@ Usage: amongusclip [OPTIONS]        download, update and play Among Us
   --size WIDTHxHEIGHT window size (default 1280x720)
   --file PATH         install this .xapk/.apkm file or folder of APKs instead of downloading
   --source URL        download from here from now on; \"default\" for the usual mirror
-  --no-plugins        without the plugins this time
-  --plugins           list the plugins; see docs/plugins.md
-  --plugin-on NAME    turn a plugin on, also while the game runs
-  --plugin-off NAME   turn a plugin off, also while the game runs
+  --no-mods        without the mods this time
+  --mods           list the mods; see docs/mods.md
+  --mod-on NAME    turn a mod on, also while the game runs
+  --mod-off NAME   turn a mod off, also while the game runs
   --no-update         do not look for updates this time
   --install           add Among Us to the applications menu and get it ready to play
   --login             sign in to Google again
@@ -55,10 +55,11 @@ fn data_dir() -> Result<PathBuf> {
     };
     let dir = base.join("amongusclip");
     private_dir(&dir)?;
+    mods::moved(&dir);
     Ok(dir)
 }
 
-struct Options { profile: Option<String>, choose: bool, practice: bool, voice: bool, plugins: bool, size: String, file: Option<PathBuf>, source: Option<String>, look: bool, login: bool, logout: bool, install: bool, uninstall: bool }
+struct Options { profile: Option<String>, choose: bool, practice: bool, voice: bool, mods: bool, size: String, file: Option<PathBuf>, source: Option<String>, look: bool, login: bool, logout: bool, install: bool, uninstall: bool }
 
 fn size(text: String) -> Option<String> {
     let (width, height) = text.split_once('x')?;
@@ -67,7 +68,7 @@ fn size(text: String) -> Option<String> {
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options> {
-    let mut options = Options { profile: None, choose: false, practice: false, voice: false, plugins: true, size: "1280x720".into(), file: None, source: None, look: true, login: false, logout: false, install: false, uninstall: false };
+    let mut options = Options { profile: None, choose: false, practice: false, voice: false, mods: true, size: "1280x720".into(), file: None, source: None, look: true, login: false, logout: false, install: false, uninstall: false };
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value"));
         match arg.as_str() {
@@ -75,7 +76,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options> {
             "--profiles" => options.choose = true,
             "--profile" => options.profile = Some(value().map(|name| if profile::plain(&name) { Ok(name) } else { Err("--profile needs a name of letters, digits, dots and dashes") })??),
             "--voice" => options.voice = true,
-            "--no-plugins" => options.plugins = false,
+            "--no-mods" => options.mods = false,
             "--size" => options.size = size(value()?).ok_or("--size needs something like 1280x720")?,
             "--file" => options.file = Some(value()?.into()),
             "--source" => options.source = Some(value()?),
@@ -93,8 +94,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options> {
                 std::process::exit(0);
             }
             // These do not wait for a game that runs.
-            "--plugins" => { let data = data_dir()?; let droidbridge = runtime::installed(&data).into_iter().next().map_or(String::new(), |runtime| runtime.version); plugins::print(&data, game::installed(&data).first().map(|game| (game.code, game.name.as_str(), droidbridge.as_str())))?; std::process::exit(0); }
-            "--plugin-on" | "--plugin-off" => { plugins::turn(&data_dir()?, &value()?, arg == "--plugin-on")?; std::process::exit(0); }
+            "--mods" => { let data = data_dir()?; let droidbridge = runtime::installed(&data).into_iter().next().map_or(String::new(), |runtime| runtime.version); mods::print(&data, game::installed(&data).first().map(|game| (game.code, game.name.as_str(), droidbridge.as_str())))?; std::process::exit(0); }
+            "--mod-on" | "--mod-off" => { let id = value()?; mods::turn(&data_dir()?, &id, arg == "--mod-on")?; std::process::exit(0); }
             "--licenses" => { licenses::print(); std::process::exit(0); }
             "--help" | "-h" => { println!("{HELP}"); std::process::exit(0); }
             _ => return Err(format!("Unknown option {arg}\n{HELP}").into()),
@@ -141,7 +142,7 @@ fn start() -> Result<()> {
     // Updates delete what they replace.
     let look = options.look && alone;
     if options.uninstall {
-        for name in ["games", "runtime", "programs", "voice", "plugin-files"] { if data.join(name).exists() { fs::remove_dir_all(data.join(name))?; } }
+        for name in ["games", "runtime", "programs", "voice", "mod-files"] { if data.join(name).exists() { fs::remove_dir_all(data.join(name))?; } }
         menu::remove(&data, None)?;
         for name in ["download.part", "download.name", "icon.png", "patch.so", "sign-in"] { if data.join(name).exists() { fs::remove_file(data.join(name))?; } }
         println!("Removed. Your saves are still in {}", data.display());
@@ -156,7 +157,7 @@ fn start() -> Result<()> {
     if look || !alone { update::program(&data, look, Some(&chosen), &mut progress); }
     if let Err(error) = menu::renew(&data) { eprintln!("The menu entry stays as it was: {error}"); }
     let mut runtime = runtime::ensure(&data, look, &mut progress)?.dir;
-    let mut ready = game::ensure(&data, &runtime, options.file.as_deref(), look, options.plugins, &mut progress)?;
+    let mut ready = game::ensure(&data, &runtime, options.file.as_deref(), look, options.mods, &mut progress)?;
 
     if options.install {
         println!("Among Us {} is ready. Start it from the applications menu, or with: amongusclip{}", ready.name, name.map_or(String::new(), |name| format!(" --profile {name}")));
@@ -190,9 +191,9 @@ fn start() -> Result<()> {
         let older = runtime::installed(&data).into_iter().map(|r| r.dir).find(|dir| *dir != runtime);
         let _ = fs::remove_file(&last);
         let save = session.save()?;
-        let plugins = if options.plugins { plugins::Session::start(&data, (ready.code, &ready.name, &runtime::named(&runtime)), &save, std::mem::take(&mut ready.applied)).inspect_err(|error| eprintln!("There are no plugins this time: {error}")).ok() } else { plugins::none(&save)?; None };
+        let mods = if options.mods { mods::Session::start(&data, (ready.code, &ready.name, &runtime::named(&runtime)), &save, std::mem::take(&mut ready.applied)).inspect_err(|error| eprintln!("There are no mods this time: {error}")).ok() } else { mods::none(&save)?; None };
         let end = session.play(&save);
-        let plugins = plugins.is_some_and(plugins::Session::end);
+        let mods = mods.is_some_and(mods::Session::end);
         // The next game replaces the last log, but not that of a crash.
         if !matches!(end, Ok(bridge::End::Closed)) && last.exists() { fs::copy(&last, &log)?; }
         match end? {
@@ -204,7 +205,7 @@ fn start() -> Result<()> {
                 return Ok(());
             }
             // It may be their fault, so do not blame an update.
-            bridge::End::Crashed if plugins => return Err(format!("Among Us stopped unexpectedly. One of your plugins may be the reason: amongusclip --no-plugins starts without them. Details: {}", log.display()).into()),
+            bridge::End::Crashed if mods => return Err(format!("Among Us stopped unexpectedly. One of your mods may be the reason: amongusclip --no-mods starts without them. Details: {}", log.display()).into()),
             // Something new that does not even start: go back to the one before,
             // first of DroidBridge, then of the game.
             bridge::End::Crashed if early(&ready) && older.is_some() => {
@@ -212,13 +213,13 @@ fn start() -> Result<()> {
                 shared.change()?;
                 runtime::reject(&runtime)?;
                 runtime = older.unwrap_or_default();
-                ready = game::ensure(&data, &runtime, None, false, options.plugins, &mut progress)?;
+                ready = game::ensure(&data, &runtime, None, false, options.mods, &mut progress)?;
             }
             bridge::End::Crashed if early(&ready) && game::installed(&data).len() > 1 => {
                 shared.change()?;
                 ready.reject()?;
                 eprintln!("Among Us {} does not start with this AmongUsClip.", ready.name);
-                ready = game::ensure(&data, &runtime, None, false, options.plugins, &mut progress).map_err(|e| format!("{e} Details: {}", log.display()))?;
+                ready = game::ensure(&data, &runtime, None, false, options.mods, &mut progress).map_err(|e| format!("{e} Details: {}", log.display()))?;
             }
             bridge::End::Crashed => return Err(format!("Among Us stopped unexpectedly. Details: {}", log.display()).into()),
         }

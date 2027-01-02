@@ -8,7 +8,7 @@ fn a_player_is_described_to_the_game() {
 
 #[test]
 fn an_account_without_a_play_games_profile_can_sign_in() {
-    // The game's plugin never finishes if one of these is missing.
+    // The game's mod never finishes if one of these is missing.
     for me in [serde_json::Value::Null, serde_json::json!({"playerId": "", "displayName": " "})] {
         assert_eq!(credentials("t", "m", "7", &me), "id_token=t\nemail=m\nplayer_id=7\ndisplay_name=Player\nicon=https://lh3.googleusercontent.com/a/default-user\n");
     }

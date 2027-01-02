@@ -1,4 +1,4 @@
-//! tests/plugins.rs builds and runs this.
+//! tests/mods.rs builds and runs this.
 use maps::*;
 
 fn gaps(list: &str) -> Vec<(u64, u64)> {

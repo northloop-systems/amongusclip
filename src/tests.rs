@@ -18,14 +18,14 @@ fn options(args: &[&str]) -> Result<Options> { parse(args.iter().map(|a| a.to_st
 #[test]
 fn without_options_it_plays_online() {
     let o = options(&[]).unwrap();
-    assert!(o.look && o.plugins && !o.practice && !o.voice && !o.login && !o.logout && !o.install && !o.uninstall);
+    assert!(o.look && o.mods && !o.practice && !o.voice && !o.login && !o.logout && !o.install && !o.uninstall);
     assert_eq!((o.size.as_str(), o.file, o.source, o.profile), ("1280x720", None, None, None));
 }
 
 #[test]
 fn every_option_is_understood() {
-    let o = options(&["--practice", "--profile", "second", "--profiles", "--voice", "--size", "1920x1080", "--file", "/a b.xapk", "--source", "https://x/y", "--no-update", "--no-plugins", "--login", "--logout", "--install", "--uninstall"]).unwrap();
-    assert!(!o.look && !o.plugins && o.practice && o.voice && o.login && o.logout && o.install && o.uninstall);
+    let o = options(&["--practice", "--profile", "second", "--profiles", "--voice", "--size", "1920x1080", "--file", "/a b.xapk", "--source", "https://x/y", "--no-update", "--no-mods", "--login", "--logout", "--install", "--uninstall"]).unwrap();
+    assert!(!o.look && !o.mods && o.practice && o.voice && o.login && o.logout && o.install && o.uninstall);
     assert_eq!((o.size.as_str(), o.file, o.source), ("1920x1080", Some("/a b.xapk".into()), Some("https://x/y".into())));
     assert!(o.choose);
     assert_eq!(o.profile.as_deref(), Some("second"));
@@ -33,7 +33,7 @@ fn every_option_is_understood() {
 
 #[test]
 fn wrong_options_are_explained() {
-    for option in ["--profile", "--size", "--file", "--source", "--plugin-on", "--plugin-off"] { assert_eq!(options(&[option]).err().unwrap().to_string(), format!("{option} needs a value")); }
+    for option in ["--profile", "--size", "--file", "--source", "--mod-on", "--mod-off"] { assert_eq!(options(&[option]).err().unwrap().to_string(), format!("{option} needs a value")); }
     assert!(options(&["--profile", "../x"]).err().unwrap().to_string().starts_with("--profile needs a name"));
     assert!(options(&["--fly"]).err().unwrap().to_string().starts_with("Unknown option --fly\nUsage:"));
 }

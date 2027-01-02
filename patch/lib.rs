@@ -1,6 +1,6 @@
 //! AmongUsClip's changes to Among Us: PC keyboard controls, chat keys, the
 //! interface's size, the buttons in a match, friend requests, the mod stamp, the
-//! practice start, plugins and the menu's page for them. DroidBridge loads this into the running game; the
+//! practice start, mods and the menu's page for them. DroidBridge loads this into the running game; the
 //! game's files stay as Innersloth signed them. The interface is described in
 //! DroidBridge's docs/patches.md. All calls come from Unity's main thread,
 //! between frames.
@@ -17,7 +17,7 @@ mod make;
 mod maps;
 mod memory;
 mod page;
-mod plugins;
+mod mods;
 mod scale;
 mod stamp;
 mod state;
@@ -26,7 +26,7 @@ use core::{ffi::{c_char, c_void, CStr}, ptr};
 use il2cpp::{alive, call, call_with, class, class_in, class_of, enabled, export, field, find, invoke, is, keep, kept, position, release, set_static, static_field, string, unbox};
 
 type Handle = *mut c_void;
-/// Whose the patch's own hooks are. Plugins count from 1.
+/// Whose the patch's own hooks are. Mods count from 1.
 const OWNER: usize = 0;
 /// The number of pictures so far.
 static mut FRAME: usize = 0;
@@ -78,7 +78,7 @@ pub unsafe extern "C" fn ddb_patch_frame() {
     let _ = leave();
     let _ = wheel();
     let _ = scale::cover();
-    plugins::frame(FRAME);
+    mods::frame(FRAME);
     page::frame(FRAME);
     if FRAME % 10 == 0 { let _ = scale::apply(false); }
     if FRAME % 30 != 0 { return; }
@@ -95,7 +95,7 @@ pub unsafe extern "C" fn ddb_patch_frame() {
 pub unsafe extern "C" fn ddb_patch_key(code: i32, meta: i32, typing: i32) -> i32 {
     const T: i32 = 48;
     const ESCAPE: i32 = 111;
-    if page::key(code) || plugins::key(code, meta, typing) || scale::key(code, meta) { return 1; }
+    if page::key(code) || mods::key(code, meta, typing) || scale::key(code, meta) { return 1; }
     match code {
         // Escape closes the chat at once, even from its text box.
         ESCAPE => return i32::from(close_chat().is_some()),
