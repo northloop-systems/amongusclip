@@ -66,7 +66,11 @@ unsafe fn pass_on(text: &[u8]) -> Option<()> {
     /// A plugin may say something in each frame. This is enough for a look.
     static mut LEFT: usize = 1 << 20;
     LEFT = LEFT.checked_sub(text.len())?;
-    let path = Line::new(&[FOLDER?.to_bytes(), b"said"]);
+    add(b"said", text)
+}
+/// Add something to the end of a file for AmongUsClip.
+unsafe fn add(name: &[u8], text: &[u8]) -> Option<()> {
+    let path = Line::new(&[FOLDER?.to_bytes(), name]);
     // To write, at the end, and make it if needed.
     let file = libc!(c"open", unsafe extern "C" fn(*const c_char, i32, ...) -> i32)(path.c().as_ptr(), 0o2101, 0o600);
     if file < 0 { return None; }
@@ -74,13 +78,23 @@ unsafe fn pass_on(text: &[u8]) -> Option<()> {
     libc!(c"close", unsafe extern "C" fn(i32) -> i32)(file);
     Some(())
 }
-/// The list, if there is one.
-unsafe fn read<'a>(to: &'a mut [u8]) -> Option<&'a [u8]> {
+/// Ask AmongUsClip for something, such as `off hello`. src/plugins.rs says what it does.
+pub unsafe fn want(parts: &[&[u8]]) -> Option<()> {
+    let mut line = Line::new(parts);
+    line.text[line.length] = b'\n';
+    add(b"want", &line.text[..line.length + 1])
+}
+/// What the page for plugins shows, if this game can have plugins.
+pub unsafe fn shown(to: &mut [u8]) -> Option<&[u8]> { read(b"shown", to) }
+/// A file that it names.
+pub unsafe fn file<'a>(name: &[u8], to: &'a mut [u8]) -> Option<&'a [u8]> { read(name, to).filter(|file| !file.is_empty()) }
+/// One of AmongUsClip's files, if it is there.
+unsafe fn read<'a>(name: &[u8], to: &'a mut [u8]) -> Option<&'a [u8]> {
     let open = libc!(c"open", unsafe extern "C" fn(*const c_char, i32, ...) -> i32);
     let mut file = -1;
     for folder in FOLDERS {
         if FOLDER.is_some_and(|known| known != folder) { continue; }
-        file = open(Line::new(&[folder.to_bytes(), b"list"]).c().as_ptr(), 0);
+        file = open(Line::new(&[folder.to_bytes(), name]).c().as_ptr(), 0);
         if file >= 0 { FOLDER = Some(folder); break; }
     }
     if file < 0 { return None; }
@@ -192,7 +206,7 @@ unsafe fn unload(place: usize) {
 unsafe fn update() -> Option<()> {
     static mut LIST: [u8; 1 << 14] = [0; 1 << 14];
     static mut BEFORE: ([u8; 1 << 14], usize) = ([0; 1 << 14], 0);
-    let list = read(&mut *ptr::addr_of_mut!(LIST))?;
+    let list = read(b"list", &mut *ptr::addr_of_mut!(LIST))?;
     let (before, length) = &mut *ptr::addr_of_mut!(BEFORE);
     if *list == before[..*length] { return None; }
     let lines = || list.split(|b| *b == b'\n').filter(|line| !line.is_empty());
@@ -201,7 +215,8 @@ unsafe fn update() -> Option<()> {
     for line in lines().filter(|line| !before[..*length].split(|b| *b == b'\n').any(|old| old == *line)) { if let Some(text) = line.strip_prefix(b"!") { say(&[text]); } }
     before[..list.len()].copy_from_slice(list);
     *length = list.len();
-    for place in 0..MOST { if !entries().any(|(file, _)| is(place, file)) { unload(place); } }
+    // What came last may need the ones before.
+    for place in (0..MOST).rev() { if !entries().any(|(file, _)| is(place, file)) { unload(place); } }
     for (file, name) in entries() {
         if (0..MOST).any(|place| is(place, file)) { continue; }
         match (0..MOST).find(|place| (*ptr::addr_of!(PLUGINS))[*place].is_none()) {

@@ -1,0 +1,11 @@
+{
+    "id": "hello",
+    "version": "1.0",
+    "name": "Hello",
+    "description": "An example: it adds a line to the version in the corner of the main menu.",
+    "authors": ["AmongUsClip"],
+    "contact": {
+        "sources": "https://github.com/northloop-systems/amongusclip/tree/main/examples/hello"
+    },
+    "license": "MIT"
+}

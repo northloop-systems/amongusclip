@@ -8,6 +8,9 @@ const INTERFACE: u64 = 2;
 
 pub struct Runtime { pub version: String, pub dir: PathBuf }
 
+/// Which version is in a folder.
+pub fn named(dir: &Path) -> String { fs::read_to_string(dir.join("version")).unwrap_or_default() }
+
 /// The usable versions, newest first.
 pub fn installed(data: &Path) -> Vec<Runtime> {
     let mut found: Vec<_> = fs::read_dir(data.join("runtime")).into_iter().flatten().flatten().filter_map(|entry| {

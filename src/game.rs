@@ -1,6 +1,6 @@
 //! The Among Us package: where it comes from, whether it is genuine, and the
 //! prepared copies of it.
-use crate::{bridge, net, plugins, private_dir, progress::Progress, update::version, Result};
+use crate::{bridge, net, plugins, private_dir, progress::Progress, runtime::named, update::version, Result};
 use sha2::{Digest, Sha256};
 use std::{fs, io::{self, Read}, path::{Path, PathBuf}, time::Duration};
 
@@ -69,7 +69,7 @@ fn own(all: &[FilePatch], code: u64) -> Vec<(String, Vec<u8>)> { all.iter().filt
 /// With what the plugins change, if they should and that works.
 fn prepare(data: &Path, game: &Game, runtime: &Path, plugins: bool, progress: &mut Progress) -> Result<Ready> {
     if plugins {
-        let changes = plugins::patches(data, Some((game.code, &game.name))).and_then(|changes| if changes.is_empty() { Ok(None) } else { make(game, runtime, changes, progress).map(Some) });
+        let changes = plugins::patches(data, Some((game.code, &game.name, &named(runtime)))).and_then(|changes| if changes.is_empty() { Ok(None) } else { make(game, runtime, changes, progress).map(Some) });
         match changes { Ok(None) => {} Ok(Some(ready)) => return Ok(ready), Err(error) => eprintln!("What the plugins change in the game's files is not used: {error}") }
     }
     make(game, runtime, Vec::new(), progress)

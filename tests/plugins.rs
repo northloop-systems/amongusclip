@@ -15,6 +15,8 @@ fn instructions_are_moved_correctly() {
 }
 #[test]
 fn free_memory_is_found() { run("maps"); }
+#[test]
+fn pictures_are_drawn() { run("draw"); }
 
 fn run(part: &str) {
     let (library, tests) = (out(&format!("lib{part}.rlib")), out(&format!("{part}-tests")));

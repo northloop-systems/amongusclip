@@ -1,7 +1,7 @@
 use super::*;
 use crate::tests::Folder;
 
-const GAME: Version = Some((7, "2026.1.7"));
+const GAME: Versions = Some((7, "2026.1.7", "0.4.7"));
 
 /// The start of an ARM64 library, and something to tell it from others.
 fn code(what: &str) -> Vec<u8> {
@@ -12,7 +12,9 @@ fn code(what: &str) -> Vec<u8> {
 fn plugin(data: &Path, id: &str, about: &str, code: &[u8]) {
     let dir = folder(data).join(id);
     fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("plugin.txt"), about).unwrap();
+    // With what it needs, unless the test says something about that.
+    let about = serde_json::from_str::<serde_json::Value>(about).map_or(about.into(), |mut json| { for (what, value) in [("id", id), ("version", "1.0")] { if json[what].is_null() { json[what] = value.into(); } } json.to_string() });
+    fs::write(dir.join("plugin.json"), about).unwrap();
     fs::write(dir.join("plugin.so"), code).unwrap();
 }
 fn problem(data: &Path, id: &str) -> Option<String> { all(data, GAME).into_iter().find(|p| p.id == id).unwrap().problem }
@@ -21,11 +23,11 @@ fn problem(data: &Path, id: &str) -> Option<String> { all(data, GAME).into_iter(
 fn a_plugin_says_what_it_is() {
     let data = Folder::new("plugin-about");
     assert_eq!(all(&data, None), []);
-    plugin(&data, "zoo", "api=1", &code(""));
-    plugin(&data, "hello", "name = Hello \u{1b}[1m there\nversion=2\nauthor=Me\napi=1\ncolour=red\n", &code(""));
+    plugin(&data, "zoo", r#"{"api": 1}"#, &code(""));
+    plugin(&data, "hello", r#"{"name": "Hello \u001b[1m there", "version": "2", "authors": [{"name": "Me"}], "api": 1, "colour": "red"}"#, &code(""));
     let [hello, zoo] = &all(&data, None)[..] else { panic!() };
-    assert_eq!((hello.name.as_str(), hello.version.as_str(), hello.author.as_str(), hello.on, &hello.problem), ("Hello [1m there", "2", "Me", true, &None));
-    assert_eq!((zoo.name.as_str(), zoo.version.as_str()), ("zoo", ""));
+    assert_eq!((hello.name.as_str(), hello.by().as_str(), hello.on, &hello.problem), ("Hello [1m there", "2 by Me", true, &None));
+    assert_eq!((zoo.name.as_str(), zoo.by().as_str()), ("zoo", "1.0"));
     print(&data, None).unwrap();
 }
 
@@ -33,26 +35,59 @@ fn a_plugin_says_what_it_is() {
 fn what_does_not_fit_is_explained() {
     let data = Folder::new("plugin-wrong");
     for (id, about, code, why) in [
-        ("old", "api=0", code(""), "version 0 of the plugin interface"),
-        ("none", "name=x", code(""), "version ? of the plugin interface"),
-        ("game", "api=1\ngame=2026.1.5, 2026.1.6", code(""), "for Among Us 2026.1.5, 2026.1.6, and this is 2026.1.7"),
-        ("text", "api=1", b"#!/bin/sh".to_vec(), "cannot be read"),
-        ("other", "api=1", b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x03\0\x3e\0".to_vec(), "not a library for ARM64"),
-        ("a b", "api=1", code(""), "its folder"),
+        ("old", r#"{"api": 0}"#, code(""), "version 0 of the plugin interface"),
+        ("game", r#"{"api": 1, "depends": {"amongus": ["2026.1.5", "2026.1.6"]}}"#, code(""), "needs Among Us 2026.1.5 or 2026.1.6, and this is 2026.1.7"),
+        ("text", r#"{"api": 1}"#, b"#!/bin/sh".to_vec(), "cannot be read"),
+        ("other", r#"{"api": 1}"#, b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x03\0\x3e\0".to_vec(), "not a library for ARM64"),
     ] {
         plugin(&data, id, about, &code);
         assert!(problem(&data, id).unwrap().contains(why), "{id}");
     }
-    plugin(&data, "good", "api=1\ngame=2026.1.6, 2026.1.7", &code(""));
+    plugin(&data, "good", r#"{"api": 1, "depends": {"amongus": ["2026.1.6", "2026.1.7"]}}"#, &code(""));
     assert_eq!(problem(&data, "good"), None);
-    fs::remove_file(folder(&data).join("good/plugin.txt")).unwrap();
-    assert!(problem(&data, "good").unwrap().contains("no plugin.txt"));
+    fs::remove_file(folder(&data).join("good/plugin.json")).unwrap();
+    assert!(problem(&data, "good").unwrap().contains("no plugin.json"));
+}
+
+#[test]
+fn a_plugin_can_depend_on_versions() {
+    let data = Folder::new("plugin-depends");
+    let needs = |needs: &str| { plugin(&data, "a", &format!(r#"{{"api": 1, "depends": {needs}}}"#), &code("")); problem(&data, "a").unwrap_or_default() };
+    for good in ["{}", r#"{"amongus": "2026.1.7", "droidbridge": "0.4.7.0", "amongusclip": ">=0.5.12"}"#, r#"{"amongus": ["2025.1.1", "2026.1.x"]}"#, r#"{"droidbridge": "~0.4"}"#] { assert_eq!(needs(good), "", "{good}"); }
+    let mine = env!("CARGO_PKG_VERSION");
+    for (bad, why) in [
+        (r#"{"amongus": ">=2026.1.8"}"#, "it needs Among Us 2026.1.8 or newer, and this is 2026.1.7"),
+        (r#"{"amongus": ["2026.1.6", ">=2026.2"]}"#, "it needs Among Us 2026.1.6 or 2026.2 or newer, and this is 2026.1.7"),
+        (r#"{"droidbridge": ">=0.4.10"}"#, "it needs DroidBridge 0.4.10 or newer, and this is 0.4.7"),
+        (r#"{"amongusclip": ">=99"}"#, &format!("it needs AmongUsClip 99 or newer, and this is {mine}")),
+        (r#"{"amongos": "1"}"#, "it needs the plugin amongos, which is not there"),
+        (r#"{"amongus": "=>2026"}"#, "the version of amongus in its \"depends\" is not understood"),
+        (r#"{"amongus": []}"#, "the version of amongus in its \"depends\" is not understood"),
+        (r#""2026""#, "the \"depends\" in its plugin.json has to be in { }"),
+    ] { assert_eq!(needs(bad), why); }
+    // Without a game there is only AmongUsClip to compare.
+    needs(r#"{"amongus": "1"}"#);
+    assert_eq!(all(&data, None)[0].problem, None);
+    plugin(&data, "a", "{\"api\": 1,}", &code(""));
+    assert!(problem(&data, "a").unwrap().starts_with("its plugin.json has a mistake: "));
+}
+
+#[test]
+fn older_plugins_have_a_text_file() {
+    let data = Folder::new("plugin-text");
+    plugin(&data, "a", "", &code(""));
+    fs::remove_file(folder(&data).join("a/plugin.json")).unwrap();
+    let text = |text: &str| { fs::write(folder(&data).join("a/plugin.txt"), text).unwrap(); all(&data, GAME).remove(0) };
+    let good = text("name = Old\nversion=2\nauthor=Me\napi=1\ngame=2026.1.6, 2026.1.7\n");
+    assert_eq!((good.name.as_str(), good.by().as_str(), good.problem), ("Old", "2 by Me", None));
+    assert!(text("api=1\ngame=2026.1.6").problem.unwrap().contains("needs Among Us 2026.1.6"));
+    assert!(text("api=2").problem.unwrap().contains("version 2"));
 }
 
 #[test]
 fn plugins_are_turned_off_and_on() {
     let data = Folder::new("plugin-off");
-    plugin(&data, "a", "api=1", &code(""));
+    plugin(&data, "a", r#"{"api": 1}"#, &code(""));
     for on in [false, false, true, true] { turn(&data, "a", on).unwrap(); assert_eq!(all(&data, None)[0].on, on); }
     for wrong in ["b", "..", "a/../a", ""] { assert!(turn(&data, wrong, true).is_err(), "{wrong}"); }
 }
@@ -63,9 +98,9 @@ fn the_game_gets_a_list_that_follows_the_folder() {
     let save = data.join("save");
     fs::create_dir_all(save.join(".plugins")).unwrap();
     fs::write(save.join(".plugins/said"), "old").unwrap();
-    plugin(&data, "a", "api=1\nname=First", &code("1"));
-    plugin(&data, "b", "api=2", &code(""));
-    let mut copies = Copies::new(&data, (7, "2026.1.7"), &save, Vec::new()).unwrap();
+    plugin(&data, "a", r#"{"api": 1, "name": "First"}"#, &code("1"));
+    plugin(&data, "b", r#"{"api": 2}"#, &code(""));
+    let mut copies = Copies::new(&data, (7, "2026.1.7", "0.4.7"), &save, Vec::new()).unwrap();
     assert!(!save.join(".plugins/said").exists());
     let list = || fs::read_to_string(save.join(".plugins/list")).unwrap();
     assert_eq!(copies.update(false).unwrap(), 1);
@@ -75,7 +110,7 @@ fn the_game_gets_a_list_that_follows_the_folder() {
     assert!(rest.starts_with("First\n!plugin b is not used: it is for version 2"), "{rest}");
 
     // A file that changes is only taken when it stays the same for a while.
-    plugin(&data, "a", "api=1\nname=First", &code("new"));
+    plugin(&data, "a", r#"{"api": 1, "name": "First"}"#, &code("new"));
     copies.update(true).unwrap();
     assert_eq!(list(), first);
     copies.update(true).unwrap();
@@ -91,8 +126,8 @@ fn the_game_gets_a_list_that_follows_the_folder() {
 #[test]
 fn there_is_a_limit() {
     let data = Folder::new("plugin-many");
-    for i in 0..=MOST { plugin(&data, &format!("p{i:02}"), "api=1", &code("")); }
-    let mut copies = Copies::new(&data, (7, ""), &data.join("save"), Vec::new()).unwrap();
+    for i in 0..=MOST { plugin(&data, &format!("p{i:02}"), r#"{"api": 1}"#, &code("")); }
+    let mut copies = Copies::new(&data, (7, "", ""), &data.join("save"), Vec::new()).unwrap();
     assert_eq!(copies.update(false).unwrap(), MOST);
     assert!(copies.list.ends_with("!plugin p32 is not used: there can be only 32\n"));
 }
@@ -113,9 +148,9 @@ fn what_plugins_say_is_shown_line_by_line() {
 fn a_session_knows_whether_there_were_plugins() {
     let data = Folder::new("plugin-session");
     let save = data.join("save");
-    assert!(!Session::start(&data, (7, ""), &save, Vec::new()).unwrap().end());
-    plugin(&data, "a", "api=1", &code(""));
-    assert!(Session::start(&data, (7, ""), &save, Vec::new()).unwrap().end());
+    assert!(!Session::start(&data, (7, "", ""), &save, Vec::new()).unwrap().end());
+    plugin(&data, "a", r#"{"api": 1}"#, &code(""));
+    assert!(Session::start(&data, (7, "", ""), &save, Vec::new()).unwrap().end());
     assert!(!save.join(".plugins").exists());
 }
 
@@ -123,7 +158,7 @@ fn a_session_knows_whether_there_were_plugins() {
 fn patch(data: &Path, id: &str, name: &str, list: &str) {
     let dir = folder(data).join(id);
     fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("plugin.txt"), "api=1").unwrap();
+    fs::write(dir.join("plugin.json"), format!(r#"{{"id": "{id}", "version": "1.0"}}"#)).unwrap();
     let mut zip = zip::ZipWriter::new(fs::File::create(dir.join(name)).unwrap());
     zip.start_file("patch", zip::write::SimpleFileOptions::default()).unwrap();
     std::io::Write::write_all(&mut zip, list.as_bytes()).unwrap();
@@ -142,7 +177,7 @@ fn a_plugin_can_change_files_instead() {
     patch(&data, "c", "1.ddbpatch", &format!("{HEAD}change 22 66 base.apk/classes.dex\n"));
     patch(&data, "d", "1.ddbpatch", &HEAD.replace('7', "8"));
     fs::create_dir_all(folder(&data).join("e")).unwrap();
-    fs::write(folder(&data).join("e/plugin.txt"), "api=1").unwrap();
+    fs::write(folder(&data).join("e/plugin.json"), r#"{"id": "e", "version": "1.0"}"#).unwrap();
     fs::write(folder(&data).join("e/bad.ddbpatch"), "no").unwrap();
     assert_eq!(problem(&data, "a"), None);
     assert_eq!(problem(&data, "b").unwrap(), "it changes base.apk/classes.dex, and so does a");
@@ -160,7 +195,7 @@ fn a_library_waits_for_the_files_that_belong_to_it() {
     let data = Folder::new("plugin-both");
     patch(&data, "a", "1.ddbpatch", "version_code=7\nadd 1 base.apk/x\n");
     fs::write(folder(&data).join("a/plugin.so"), code("")).unwrap();
-    let update = |applied| { let mut copies = Copies::new(&data, (7, ""), &data.join("save"), applied).unwrap(); let count = copies.update(false).unwrap(); (count, copies.list) };
+    let update = |applied| { let mut copies = Copies::new(&data, (7, "", ""), &data.join("save"), applied).unwrap(); let count = copies.update(false).unwrap(); (count, copies.list) };
     let applied = || patches(&data, GAME).unwrap().into_iter().map(|patch| patch.0).collect::<Vec<_>>();
     assert_eq!(update(Vec::new()), (0, "!plugin a changes the game's files, so it needs a new start of the game\n".into()));
     let (count, list) = update(applied());
@@ -168,4 +203,199 @@ fn a_library_waits_for_the_files_that_belong_to_it() {
     let before = applied();
     turn(&data, "a", false).unwrap();
     assert_eq!(update(before), (1, "!what plugin a changed in the game's files stays until the next start\n".into()));
+}
+
+#[test]
+fn the_page_in_the_game_shows_all_and_can_switch_them() {
+    let data = Folder::new("plugin-page");
+    let save = data.join("save");
+    plugin(&data, "a", r#"{"api": 1, "name": "<b>First", "version": "2", "authors": [{"name": "Me"}]}"#, &code(""));
+    plugin(&data, "b", r#"{"api": 2}"#, &code(""));
+    patch(&data, "c", "1.ddbpatch", "format=1\nversion_code=7\nadd 33 base.apk/new\n");
+    let mut copies = Copies::new(&data, (7, "2026.1.7", "0.4.7"), &save, Vec::new()).unwrap();
+    copies.update(false).unwrap();
+    let shown = || fs::read_to_string(save.join(".plugins/shown")).unwrap().lines().skip(1).map(String::from).collect::<Vec<_>>();
+    assert_eq!(shown(), ["a\ton\t(b)First\t2 by Me\t\t\t\t", "b\ton\tb\t1.0\tNot usable: it is for version 2 of the plugin interface, and this AmongUsClip has 1\t\t\t", "c\ton\tc\t1.0\tRestart the game to turn it on\t\t\t"]);
+
+    let (want, mut at) = (save.join(".plugins/want"), 0);
+    assert!(!copies.obey(&mut at));
+    fs::write(&want, "off a\noff ../a\noff nobody\nrm a\noff").unwrap();
+    assert!(copies.obey(&mut at));
+    copies.update(true).unwrap();
+    assert!(shown()[0].starts_with("a\toff\t"));
+    assert!(!copies.list.contains("First"));
+    fs::write(&want, "off a\noff ../a\noff nobody\nrm a\noff c\non a\n").unwrap();
+    assert!(copies.obey(&mut at));
+    copies.update(true).unwrap();
+    assert!(shown()[0].starts_with("a\ton\t"));
+    // Nothing of it was in this game, so there is nothing to wait for.
+    assert_eq!(shown()[2], "c\toff\tc\t1.0\t\t\t\t");
+    assert!(copies.list.contains("First"));
+    none(&save).unwrap();
+    assert!(!save.join(".plugins").exists());
+    none(&save).unwrap();
+}
+
+/// The smallest start of a PNG picture of this size.
+fn png(side: u32) -> Vec<u8> { [&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..], &side.to_be_bytes(), &side.to_be_bytes()].concat() }
+
+#[test]
+fn a_plugin_has_to_say_its_id_and_version() {
+    let data = Folder::new("plugin-id");
+    let dir = folder(&data).join("Some Folder");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("plugin.so"), code("")).unwrap();
+    let with = |json: &str| { fs::write(dir.join("plugin.json"), json).unwrap(); all(&data, GAME).remove(0) };
+    for (json, why) in [
+        (r#"{"version": "1"}"#, "its plugin.json has no \"id\""),
+        (r#"{"id": "a", "version": ""}"#, "its plugin.json has no \"version\""),
+        (r#"{"id": "Abc", "version": "1"}"#, "its id has to start with a-z, and have only a-z, 0-9, - and _, at most 64"),
+        (r#"{"id": "../a", "version": "1"}"#, "its id has to start with a-z, and have only a-z, 0-9, - and _, at most 64"),
+        (r#"{"id": "amongus", "version": "1"}"#, "its id cannot be amongus"),
+        ("[]", "its plugin.json has to start with {"),
+    ] { let plugin = with(json); assert_eq!((plugin.id.as_str(), plugin.problem.as_deref()), ("?", Some(why))); }
+    // Commands use the id, whatever the folder is called.
+    assert_eq!(with(r#"{"id": "my-plugin", "version": "1"}"#).problem, None);
+    turn(&data, "my-plugin", false).unwrap();
+    assert!(dir.join("off").exists() && turn(&data, "Some Folder", true).is_err());
+
+    plugin(&data, "another", r#"{"id": "my-plugin"}"#, &code(""));
+    let both = all(&data, GAME);
+    assert_eq!(both.iter().map(|plugin| (plugin.id.as_str(), plugin.problem.as_deref())).collect::<Vec<_>>(), [("my-plugin", None), ("?", Some("its id is that of Some Folder"))]);
+}
+
+#[test]
+fn a_plugin_can_describe_itself() {
+    let data = Folder::new("plugin-describe");
+    let save = data.join("save");
+    plugin(&data, "a", r#"{"version": "2", "name": "Ä", "description": "For <b>you</b>,\nand für me", "authors": ["Me", {"name": "You", "contact": {}}], "license": ["MIT", "Apache-2.0"], "icon": "pictures/icon.png",
+        "contact": {"discord": "someone", "issues": "https://github.com/me/a/issues", "email": "me@example.com", "homepage": "https://example.com/a?b"}}"#, &code(""));
+    fs::create_dir(folder(&data).join("a/pictures")).unwrap();
+    fs::write(folder(&data).join("a/pictures/icon.png"), png(128)).unwrap();
+    let mut copies = Copies::new(&data, (7, "2026.1.7", ""), &save, Vec::new()).unwrap();
+    copies.update(false).unwrap();
+    let text = fs::read_to_string(save.join(".plugins/shown")).unwrap();
+    let parts: Vec<_> = text.lines().nth(1).unwrap().split('\t').collect();
+    // The name is in the log too, which has no such letters.
+    assert_eq!(parts[..5], ["a", "on", "a", "2 by Me, You", ""]);
+    assert_eq!(fs::read(save.join(".plugins").join(parts[5])).unwrap(), png(128));
+    assert_eq!(parts[6..], ["For (b)you(/b), and für me", "MIT, Apache-2.0", "homepage", "example.com", "link", "issues", "github.com", "link", "email", "me@example.com", "link", "discord", "someone", ""]);
+
+    // Mistakes in these do not stop it.
+    fs::write(data.join("secret.png"), png(1)).unwrap();
+    fs::write(folder(&data).join("a/large.png"), png(5000)).unwrap();
+    for (json, why) in [
+        (r#""icon": "no.png""#, "its icon no.png is not there"), (r#""icon": "plugin.so""#, "its icon cannot be read"), (r#""icon": {"16": "no.png", "64": "large.png"}"#, "its icon is larger than 1024 by 1024 dots or 512 KB"),
+        (r#""icon": "../../secret.png""#, "its icon is not in its folder"), (r#""contact": {"homepage": "file:///x"}"#, "its contact \"homepage\" is not a proper link"), (r#""description": 5"#, "its \"description\" is not a text"),
+    ] { plugin(&data, "a", &format!("{{{json}}}"), &code("")); let found = all(&data, GAME).remove(0); assert_eq!((found.problem, found.warnings), (None, vec![why.to_string()])); }
+}
+
+#[test]
+fn plugins_can_need_each_other() {
+    let data = Folder::new("plugin-needs");
+    let make = |id: &str, version: &str, more: &str| plugin(&data, id, &format!(r#"{{"version": "{version}", {more}}}"#), &code(""));
+    let why = |id: &str| problem(&data, id).unwrap_or_default();
+    // It is loaded after what it needs.
+    make("a", "1", r#""depends": {"lib": "^2.1"}"#);
+    make("b", "1", r#""depends": {"a": "*"}"#);
+    assert_eq!((why("a").as_str(), why("b").as_str()), ("it needs the plugin lib, which is not there", "it needs the plugin a, which is not usable"));
+    make("lib", "2.0", r#""name": "Library""#);
+    assert_eq!(why("a"), "it needs the plugin Library 2.1 or newer and older than 3, and this is 2.0");
+    make("lib", "2.5", r#""name": "Library""#);
+    assert_eq!(all(&data, GAME).iter().map(|plugin| (plugin.id.as_str(), plugin.works())).collect::<Vec<_>>(), [("lib", true), ("a", true), ("b", true)]);
+    turn(&data, "lib", false).unwrap();
+    assert_eq!(why("a"), "it needs the plugin Library, which is off");
+    turn(&data, "lib", true).unwrap();
+    // In a circle there is no first one, but they have each other.
+    make("lib", "2.5", r#""depends": {"b": "1"}"#);
+    assert!(all(&data, GAME).iter().all(Plugin::works));
+    // One of two that break each other is left.
+    make("x", "1", r#""breaks": {"y": "<2", "amongus": "1.x"}"#);
+    make("y", "1", r#""breaks": {"x": "*"}"#);
+    assert_eq!((why("x").as_str(), why("y").as_str()), ("it does not work together with the plugin y", ""));
+    make("y", "2", r#""name": "y""#);
+    assert_eq!(why("x"), "");
+    make("x", "1", r#""breaks": {"amongus": "2026.1.x"}"#);
+    assert_eq!(why("x"), "it does not work with Among Us 2026.1.7");
+    // These are only said.
+    make("x", "1", r#""recommends": {"z": "*", "y": ">=3", "lib": ">=2"}, "suggests": {"w": "*"}, "conflicts": {"amongus": "*", "y": "2", "z": "*", "a": "5"}"#);
+    let x = all(&data, GAME).into_iter().find(|plugin| plugin.id == "x").unwrap();
+    assert!(x.works());
+    let mut said = x.warnings.clone();
+    said.sort();
+    assert_eq!(said, ["It may not work well with Among Us", "It may not work well with y", "It works better with the plugin z", "It works better with y 3 or newer"]);
+}
+
+/// Puts a plugin there as one file.
+fn clip(data: &Path, file: &str, parts: &[(&str, &[u8])]) {
+    fs::create_dir_all(folder(data)).unwrap();
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, content) in parts { zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap(); std::io::Write::write_all(&mut zip, content).unwrap(); }
+    fs::write(folder(data).join(file), zip.finish().unwrap().into_inner()).unwrap();
+}
+
+#[test]
+fn a_plugin_can_be_one_file() {
+    let data = Folder::new("plugin-clip");
+    let about = |version: &str| format!(r#"{{"id": "one", "version": "{version}", "icon": "pictures/icon.png"}}"#);
+    clip(&data, "Some file 1.0.clip", &[("plugin.json", about("1.0").as_bytes()), ("plugin.so", &code("1")), ("pictures/icon.png", &png(64))]);
+    let save = data.join("save");
+    let mut copies = Copies::new(&data, (7, "2026.1.7", ""), &save, Vec::new()).unwrap();
+    assert_eq!(copies.update(true).unwrap(), 1);
+    let loaded = |copies: &Copies| fs::read(save.join(".plugins").join(copies.list.split_once('\t').unwrap().0)).unwrap();
+    assert_eq!(loaded(&copies), code("1"));
+    assert!(copies.shown.contains("one\ton\tone\t1.0\t\tone-"), "{}", copies.shown);
+    let unpacked = || fs::read_dir(data.join("plugin-files")).unwrap().count();
+    assert_eq!(unpacked(), 1);
+
+    // A newer file stays off if the old one was.
+    turn(&data, "one", false).unwrap();
+    assert!(!all(&data, GAME)[0].on);
+    assert_eq!(fs::read_dir(folder(&data)).unwrap().count(), 1);
+    fs::remove_file(folder(&data).join("Some file 1.0.clip")).unwrap();
+    clip(&data, "one.CLIP", &[("plugin.json", about("2.0").as_bytes()), ("plugin.so", &code("two"))]);
+    assert_eq!((all(&data, GAME)[0].by().as_str(), all(&data, GAME)[0].on), ("2.0", false));
+    turn(&data, "one", true).unwrap();
+    assert_eq!(copies.update(true).unwrap(), 1);
+    assert_eq!((loaded(&copies), unpacked()), (code("two"), 1));
+
+    fs::remove_file(folder(&data).join("one.CLIP")).unwrap();
+    assert_eq!((copies.update(true).unwrap(), unpacked()), (0, 0));
+}
+
+#[test]
+fn a_file_that_is_no_plugin_is_explained() {
+    let data = Folder::new("plugin-clip-wrong");
+    let why = || all(&data, GAME).remove(0).problem.unwrap();
+    fs::create_dir_all(folder(&data)).unwrap();
+    fs::write(folder(&data).join("a.clip"), "PK, but not really").unwrap();
+    assert!(why().starts_with("it is damaged or not a plugin: "), "{}", why());
+    clip(&data, "a.clip", &[("plugin.txt", b"api=1"), ("plugin.so", &code(""))]);
+    assert_eq!(why(), "it has no plugin.json");
+    clip(&data, "a.clip", &[("../../secret", b"")]);
+    assert_eq!(why(), "it is damaged or not a plugin: a file in it has a wrong name");
+    assert!(!data.join("secret").exists());
+    assert_eq!(fs::read_dir(data.join("plugin-files")).unwrap().count(), 0);
+    // Other files are not ours.
+    fs::remove_file(folder(&data).join("a.clip")).unwrap();
+    for other in ["notes.txt", "a.clip.part", ".a.clip"] { fs::write(folder(&data).join(other), "").unwrap(); }
+    assert_eq!(all(&data, GAME), []);
+}
+
+#[test]
+fn a_file_with_a_file_patch_needs_a_new_start() {
+    let data = Folder::new("plugin-clip-patch");
+    let content = || { let data = Folder::new("plugin-clip-patch-content"); patch(&data, "x", "1.ddbpatch", "version_code=7\nadd 1 base.apk/x\n"); fs::read(folder(&data).join("x/1.ddbpatch")).unwrap() };
+    clip(&data, "a.clip", &[("plugin.json", br#"{"id": "a", "version": "1"}"#), ("1.ddbpatch", &content())]);
+    let update = |applied| { let mut copies = Copies::new(&data, (7, "2026.1.7", ""), &data.join("save"), applied).unwrap(); copies.update(false).unwrap(); copies.shown.contains("Restart the game") };
+    assert!(update(Vec::new()));
+    assert!(!update(patches(&data, GAME).unwrap().into_iter().map(|patch| patch.0).collect()));
+}
+
+#[test]
+fn the_page_can_only_open_the_links_of_plugins() {
+    let data = Folder::new("plugin-links");
+    plugin(&data, "a", r#"{"contact": {"homepage": "https://example.com", "sources": "git@example.com:a", "discord": "--help"}}"#, &code(""));
+    assert!(visit(&data, "b", "homepage").is_err());
+    for not_a_link in ["sources", "discord", "email", "https://example.com", ""] { assert!(visit(&data, "a", not_a_link).is_err(), "{not_a_link}"); }
 }

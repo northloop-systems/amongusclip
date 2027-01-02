@@ -1,25 +1,45 @@
-//! Plugins: what the player puts into the folder `plugins`. They have a library
+//! Plugins: what the player puts into the folder `plugins`, each as one file or,
+//! as it was before 0.5.13 and is handy for writing one, a folder. They have a library
 //! that patch/plugins.rs loads into the running game, or DroidBridge's file
 //! patches for anything else in the game, which game.rs applies before it starts.
 //! docs/plugins.md is about writing them. The game sees copies of the libraries in
 //! its save folder, and a list of them that changes when the player changes something.
+//! Its page for plugins, patch/page.rs, shows another list, and asks for changes here.
+mod about;
+mod archive;
+mod versions;
+
 use crate::{hex, private_dir, Result};
+use about::{About, Kind, BUILT_IN};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, fs, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, sync::mpsc::{channel, RecvTimeoutError, Sender}, thread::JoinHandle, time::{Duration, SystemTime}};
+use std::{collections::{BTreeSet, HashMap, HashSet}, fs, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::mpsc::{channel, RecvTimeoutError, Sender}, thread::JoinHandle, time::{Duration, Instant, SystemTime}};
 
 /// The version of the interface in patch/plugins.rs.
-const API: &str = "1";
+const API: u64 = 1;
 const LARGEST: u64 = 64 << 20;
 /// As many as patch/plugins.rs has room for.
 const MOST: usize = 32;
-/// Next to a plugin that the player turned off.
+/// In the folder of a plugin that the player turned off. The ids of those that are files are in `plugins-off`.
 const OFF: &str = "off";
 
-/// The version code and name of the game, if it is there.
-pub type Version<'a> = Option<(u64, &'a str)>;
+/// The version code and name of the game, and the version of DroidBridge, if they are there.
+pub type Versions<'a> = Option<(u64, &'a str, &'a str)>;
 
 #[derive(Debug, PartialEq)]
-pub struct Plugin { pub id: String, pub name: String, pub version: String, pub author: String, pub on: bool, /** Why it cannot be used. */ pub problem: Option<String>, library: Option<PathBuf>, patches: Vec<PathBuf> }
+pub struct Plugin {
+    /// What it is called in commands and by other plugins. `?` if that is not clear.
+    pub id: String,
+    pub name: String, pub on: bool, /** Why it cannot be used. */ pub problem: Option<String>, /** What to know besides. */ pub warnings: Vec<String>,
+    about: About, /** The file or folder that the player put there. */ source: PathBuf, library: Option<PathBuf>, patches: Vec<PathBuf>,
+}
+impl Plugin {
+    fn works(&self) -> bool { self.on && self.problem.is_none() }
+    fn by(&self) -> String {
+        let authors = self.about.authors.join(", ");
+        let version = clean(&self.about.version, 30);
+        clean(&if authors.is_empty() { version } else if version.is_empty() { format!("by {authors}") } else { format!("{version} by {authors}") }, 80)
+    }
+}
 
 /// When a file was written, and its size.
 type Stamp = (SystemTime, u64);
@@ -54,26 +74,47 @@ fn changes(path: &Path, code: Option<u64>) -> std::result::Result<Vec<Change>, S
 }
 
 fn folder(data: &Path) -> PathBuf { data.join("plugins") }
+/// The game's log takes no other characters, and the lists are made of lines.
+fn clean(text: &str, most: usize) -> String { text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(most).collect() }
 /// Names are parts of file names and of the list for the game.
-fn plain(name: &str) -> bool { (1..=40).contains(&name.len()) && !name.starts_with('.') && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) }
+fn plain(name: &str) -> bool { (1..=64).contains(&name.len()) && !name.starts_with('.') && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) }
 
-/// Look at one folder. `game` is the version code and name of the game, if that is known.
-fn look(dir: &Path, id: String, game: Version) -> Plugin {
-    let text = fs::read_to_string(dir.join("plugin.txt"));
-    let value = |name: &str| text.as_ref().ok().and_then(|text| text.lines().filter_map(|line| line.split_once('=')).find(|(key, _)| key.trim() == name)).map(|(_, value)| value.trim()).filter(|value| !value.is_empty());
-    // The game's log takes no other characters, and the list is made of lines.
-    let short = |name: &str| value(name).map(|value| value.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(60).collect::<String>()).unwrap_or_default();
+/// Whether a plugin is for these versions.
+fn fits(about: &About, game: Versions) -> std::result::Result<(), String> {
+    if about.api != API { return Err(format!("it is for version {} of the plugin interface, and this AmongUsClip has {API}", about.api)); }
+    for rule in &about.rules {
+        let Some((_, name)) = BUILT_IN.iter().find(|known| known.0 == rule.id) else { continue; };
+        let Some(have) = (match rule.id.as_str() { "amongus" => game.map(|game| game.1), "droidbridge" => game.map(|game| game.2), _ => Some(env!("CARGO_PKG_VERSION")) }) else { continue; };
+        match (rule.kind, versions::check(Some(have), &rule.versions)) {
+            (Kind::Depends, Ok(Some(needs))) => return Err(format!("it needs {name} {}, and this is {have}", clean(&needs, 80))),
+            (Kind::Breaks, Ok(None)) => return Err(format!("it does not work with {name} {have}")),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+/// The ids of the plugins that are off, of those that are files.
+fn off(data: &Path) -> BTreeSet<String> { fs::read_to_string(data.join("plugins-off")).unwrap_or_default().lines().map(String::from).collect() }
+/// Look at one plugin, and where it is unpacked.
+fn look(source: &Path, unpacked: Option<&std::result::Result<PathBuf, String>>, off: &BTreeSet<String>, game: Versions) -> Plugin {
+    let none = PathBuf::new();
+    let dir = unpacked.map_or(source, |unpacked| unpacked.as_ref().unwrap_or(&none));
+    let about = match unpacked {
+        Some(Err(why)) => Err(why.clone()),
+        Some(Ok(dir)) if !dir.join("plugin.json").exists() => Err("it has no plugin.json".into()),
+        _ => about::read(dir),
+    };
     let library = Some(dir.join("plugin.so")).filter(|path| path.exists());
     let mut patches: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|e| e == "ddbpatch")).collect();
     patches.sort();
-    let problem = if !plain(&id) { Some("its folder may only be called A-Z, a-z, 0-9, dots, _ and -".into()) }
-        else if text.is_err() { Some("it has no plugin.txt".into()) }
-        else if value("api") != Some(API) { Some(format!("it is for version {} of the plugin interface, and this AmongUsClip has {API}", value("api").unwrap_or("?"))) }
-        else if let (Some((_, name)), Some(fits)) = (game, value("game").filter(|fits| !fits.split(',').any(|one| Some(one.trim()) == game.map(|game| game.1)))) { Some(format!("it is for Among Us {fits}, and this is {name}")) }
+    let (about, wrong) = match about { Ok(about) => (about, None), Err(why) => (About { id: source.file_name().unwrap_or_default().to_string_lossy().into(), ..About::default() }, Some(clean(&why, 200))) };
+    let problem = if wrong.is_some() { wrong }
+        else if !plain(&about.id) { Some("its folder may only be called A-Z, a-z, 0-9, dots, _ and -".into()) }
+        else if let Err(why) = fits(&about, game) { Some(why) }
         else if library.is_none() && patches.is_empty() { Some("it has neither a plugin.so nor a .ddbpatch file".into()) }
         else { library.as_deref().and_then(|path| check(path).err()) };
-    let name = Some(short("name")).filter(|name| !name.is_empty()).unwrap_or_else(|| id.clone());
-    Plugin { name, version: short("version"), author: short("author"), on: !dir.join(OFF).exists(), problem, library, patches, id }
+    let name = Some(clean(&about.name, 60)).filter(|name| !name.is_empty()).unwrap_or_else(|| clean(&about.id, 60));
+    Plugin { id: if plain(&about.id) { about.id.clone() } else { "?".into() }, name, on: if unpacked.is_some() { !off.contains(&about.id) } else { !dir.join(OFF).exists() }, problem, warnings: about.mistakes.iter().map(|why| clean(why, 120)).collect(), source: source.into(), about, library, patches }
 }
 /// Whether this is a library for the game's processor.
 fn check(path: &Path) -> std::result::Result<(), String> {
@@ -85,63 +126,152 @@ fn check(path: &Path) -> std::result::Result<(), String> {
     Ok(())
 }
 
-/// Everything in the folder, in the order in which it is loaded.
-pub fn all(data: &Path, game: Version) -> Vec<Plugin> {
-    let mut found: Vec<_> = fs::read_dir(folder(data)).into_iter().flatten().flatten().filter(|entry| entry.path().is_dir())
-        .map(|entry| look(&entry.path(), entry.file_name().to_string_lossy().into_owned(), game)).collect();
-    found.sort_by(|a, b| a.id.cmp(&b.id));
-    // What the files are after the plugins so far, and which one changed them last.
-    let mut files: HashMap<String, (String, String)> = HashMap::new();
-    for plugin in found.iter_mut().filter(|plugin| plugin.on && plugin.problem.is_none()) {
-        let mut mine = files.clone();
-        let fits = plugin.patches.iter().try_for_each(|patch| changes(patch, game.map(|game| game.0))?.into_iter().try_for_each(|(file, before, after)| {
-            if let Some((_, other)) = mine.get(&file).filter(|known| known.0 != before) { return Err(format!("it changes {file}, and so does {other}")); }
-            mine.insert(file, (after, plugin.id.clone()));
-            Ok(())
-        }));
-        match fits { Ok(()) => files = mine, Err(problem) => plugin.problem = Some(problem) }
+/// Everything in the folder, in the order in which it is loaded: by their ids, but after what they depend on.
+pub fn all(data: &Path, game: Versions) -> Vec<Plugin> {
+    let (off, mut used) = (off(data), HashSet::new());
+    let mut found: Vec<_> = fs::read_dir(folder(data)).into_iter().flatten().flatten().filter_map(|entry| {
+        let path = entry.path();
+        if path.is_dir() { return Some(look(&path, None, &off, game)); }
+        if !archive::is_one(&path) { return None; }
+        let unpacked = archive::unpack(data, &path);
+        used.extend(unpacked.clone());
+        Some(look(&path, Some(&unpacked), &off, game))
+    }).collect();
+    archive::tidy(data, &used);
+    found.sort_by(|a, b| (&a.id, &a.source).cmp(&(&b.id, &b.source)));
+    for i in 1..found.len() {
+        if found[i].id == "?" || found[i].id != found[i - 1].about.id { continue; }
+        let first = found[i - 1].source.file_name().unwrap_or_default().to_string_lossy();
+        found[i].problem = Some(format!("its id is that of {}", clean(&first, 60)));
+        found[i].id = "?".into();
     }
+    let mut found = in_order(found);
+    let changes: Vec<_> = found.iter().map(|plugin| if !plugin.works() { Ok(Vec::new()) } else { plugin.patches.iter().map(|patch| changes(patch, game.map(|game| game.0))).collect::<std::result::Result<Vec<_>, _>>().map(|all| all.into_iter().flatten().collect()) }).collect();
+    // Each one that does not work can be the reason for another one.
+    while let Some((at, why)) = not_working(&found, &changes) { found[at].problem = Some(why); }
+    for i in 0..found.len() { if found[i].works() { let more = warnings(&found[i], &found, game); found[i].warnings.extend(more); } }
     found
+}
+fn in_order(found: Vec<Plugin>) -> Vec<Plugin> {
+    fn add(at: usize, all: &[Plugin], seen: &mut [bool], order: &mut Vec<usize>) {
+        if std::mem::replace(&mut seen[at], true) { return; }
+        for rule in all[at].about.rules.iter().filter(|rule| rule.kind == Kind::Depends) {
+            if let Some(other) = all.iter().position(|other| other.id == rule.id) { add(other, all, seen, order); }
+        }
+        order.push(at);
+    }
+    let (mut seen, mut order) = (vec![false; found.len()], Vec::new());
+    for at in 0..found.len() { add(at, &found, &mut seen, &mut order); }
+    let mut found: Vec<_> = found.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|at| found[at].take()).collect()
+}
+/// The first plugin that does not work with the others, and why.
+fn not_working(all: &[Plugin], changes: &[std::result::Result<Vec<Change>, String>]) -> Option<(usize, String)> {
+    let working = || all.iter().enumerate().filter(|(_, plugin)| plugin.works());
+    for kind in [Kind::Depends, Kind::Breaks] {
+        for (at, plugin) in working() {
+            for rule in plugin.about.rules.iter().filter(|rule| rule.kind == kind && !BUILT_IN.iter().any(|known| known.0 == rule.id)) {
+                let other = all.iter().find(|other| other.id == rule.id);
+                match (kind, other) {
+                    (Kind::Depends, None) => return Some((at, format!("it needs the plugin {}, which is not there", rule.id))),
+                    (Kind::Depends, Some(other)) if !other.on => return Some((at, format!("it needs the plugin {}, which is off", other.name))),
+                    (Kind::Depends, Some(other)) if !other.works() => return Some((at, format!("it needs the plugin {}, which is not usable", other.name))),
+                    (Kind::Depends, Some(other)) => if let Ok(Some(needs)) = versions::check(Some(&other.about.version), &rule.versions) { return Some((at, format!("it needs the plugin {} {}, and this is {}", other.name, clean(&needs, 80), clean(&other.about.version, 30)))); },
+                    (_, Some(other)) if other.works() && versions::check(Some(&other.about.version), &rule.versions) == Ok(None) => return Some((at, format!("it does not work together with the plugin {}", other.name))),
+                    _ => {}
+                }
+            }
+        }
+    }
+    // What the files are after the plugins so far, and which one changed them last.
+    let mut files: HashMap<&str, (&str, &str)> = HashMap::new();
+    for (at, plugin) in working() {
+        let mine = match &changes[at] { Ok(changes) => changes, Err(why) => return Some((at, why.clone())) };
+        for (file, before, after) in mine {
+            if let Some((_, other)) = files.get(file.as_str()).filter(|known| known.0 != before) { return Some((at, format!("it changes {file}, and so does {other}"))); }
+            files.insert(file, (after, &plugin.id));
+        }
+    }
+    None
+}
+/// What it recommends and is not there, and what it has conflicts with.
+fn warnings(plugin: &Plugin, all: &[Plugin], game: Versions) -> Vec<String> {
+    plugin.about.rules.iter().filter_map(|rule| {
+        let built_in = BUILT_IN.iter().find(|known| known.0 == rule.id);
+        let other = all.iter().find(|other| other.id == rule.id && other.works());
+        let name = built_in.map(|known| known.1).or(other.map(|other| other.name.as_str())).unwrap_or(&rule.id);
+        let have = match rule.id.as_str() { "amongus" => Some(game?.1), "droidbridge" => Some(game?.2), "amongusclip" => Some(env!("CARGO_PKG_VERSION")), _ => other.map(|other| other.about.version.as_str()) };
+        match (rule.kind, have, versions::check(have, &rule.versions)) {
+            (Kind::Recommends, None, _) => Some(format!("It works better with the plugin {name}")),
+            (Kind::Recommends, _, Ok(Some(needs))) => Some(format!("It works better with {name} {}", clean(&needs, 80))),
+            (Kind::Conflicts, Some(_), Ok(None)) => Some(format!("It may not work well with {name}")),
+            _ => None,
+        }
+    }).collect()
 }
 
 /// The file patches of all plugins that are on, with what is in them.
-pub fn patches(data: &Path, game: Version) -> Result<Vec<(Applied, Vec<u8>)>> {
+pub fn patches(data: &Path, game: Versions) -> Result<Vec<(Applied, Vec<u8>)>> {
     let mut found = Vec::new();
-    for plugin in all(data, game).into_iter().filter(|plugin| plugin.on && plugin.problem.is_none()) {
+    for plugin in all(data, game).into_iter().filter(Plugin::works) {
         for path in plugin.patches { found.push((Applied { id: plugin.id.clone(), stamp: stamp(&path)?, path: path.clone() }, fs::read(path)?)); }
     }
     Ok(found)
 }
 
-pub fn print(data: &Path, game: Version) -> Result<()> {
+pub fn print(data: &Path, game: Versions) -> Result<()> {
     private_dir(&folder(data))?;
     println!("Plugins in {}:", folder(data).display());
     let all = all(data, game);
     if all.is_empty() { println!("  none"); }
     for plugin in all {
         let state = match &plugin.problem { Some(problem) => format!("not usable: {problem}"), None if plugin.on => "on".into(), None => OFF.into() };
-        let mut about = plugin.name.clone();
-        if !plugin.version.is_empty() { about += &format!(" {}", plugin.version); }
-        if !plugin.author.is_empty() { about += &format!(" by {}", plugin.author); }
-        println!("  {} ({about}): {state}", plugin.id);
+        println!("  {} ({}): {state}", plugin.id, format!("{} {}", plugin.name, plugin.by()).trim());
+        for warning in plugin.warnings { println!("      {warning}"); }
     }
     Ok(())
 }
 
-/// Turn one on or off. A game that runs notices it.
+/// The installed plugin with this id.
+fn named(data: &Path, id: &str) -> Result<Plugin> {
+    all(data, None).into_iter().find(|plugin| id != "?" && plugin.id == id).ok_or_else(|| format!("There is no plugin {id} in {}", folder(data).display()).into())
+}
+/// Turn one on or off. A game that runs notices it. Returns whether it changes the game's files.
+fn switch(data: &Path, id: &str, on: bool) -> Result<bool> {
+    let plugin = named(data, id)?;
+    if plugin.source.is_dir() {
+        let off = plugin.source.join(OFF);
+        if !on { fs::write(off, "")?; } else if off.exists() { fs::remove_file(off)?; }
+    } else {
+        // It stays that way when the file is replaced by a newer one.
+        let mut off = off(data);
+        if if on { off.remove(id) } else { off.insert(id.into()) } { replace(&data.join("plugins-off"), &off.iter().map(|id| format!("{id}\n")).collect::<String>())?; }
+    }
+    Ok(!plugin.patches.is_empty())
+}
+/// The same for the command, which says what happens.
 pub fn turn(data: &Path, id: &str, on: bool) -> Result<()> {
-    let dir = folder(data).join(id);
-    if !plain(id) || !dir.is_dir() { return Err(format!("There is no plugin {id} in {}", folder(data).display()).into()); }
-    let off = dir.join(OFF);
-    if !on { fs::write(off, "")?; } else if off.exists() { fs::remove_file(off)?; }
-    let restart = !look(&dir, id.into(), None).patches.is_empty();
+    let restart = switch(data, id, on)?;
     println!("{id} is {}{}", if on { "on" } else { OFF }, if restart { ". It changes the game's files, which needs a new start of the game" } else { "" });
+    Ok(())
+}
+/// Open one of a plugin's links, as its plugin.json has it.
+fn visit(data: &Path, id: &str, what: &str) -> Result<()> {
+    let plugin = named(data, id)?;
+    let link = plugin.about.contact.iter().find(|contact| contact.0 == what).and_then(|(what, value)| about::link(what, value)).ok_or(format!("The plugin {id} has no such link"))?;
+    open(&link)
+}
+/// With the desktop's own program for it.
+fn open(what: &str) -> Result<()> {
+    if crate::bridge::hidden() { println!("Would open {what}"); return Ok(()); }
+    let mut program = Command::new("xdg-open").arg(what).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    std::thread::spawn(move || program.wait());
     Ok(())
 }
 
 /// Keeps the game's copies up to date.
 struct Copies {
-    data: PathBuf, code: u64, game: String, to: PathBuf,
+    data: PathBuf, code: u64, game: String, droidbridge: String, to: PathBuf,
     /// The file patches that are in this game.
     applied: Vec<Applied>,
     /// The copies of files as they were at that time.
@@ -149,22 +279,68 @@ struct Copies {
     /// Files that just changed. Whoever writes them may not be done.
     fresh: HashMap<PathBuf, Stamp>,
     list: String,
+    /// What the game's page shows.
+    shown: String,
+    /// When a link was opened last.
+    visited: Option<Instant>,
+}
+/// What the page in the game shows: the folder, and then a line for each plugin with its id, `on`
+/// or `off`, its name, its version and authors, what to know about it, the file with its icon,
+/// its description and its license. Then come the names of its contacts, each with what to show
+/// and whether that is a link.
+fn shown(data: &Path, all: &[Plugin], applied: &[Applied], icon: &mut dyn FnMut(&Plugin) -> String) -> String {
+    // The page would take some signs for markup. The game can show other languages.
+    let text = |text: &str, most: usize| text.chars().map(|c| match c { '<' => '(', '>' => ')', c if c.is_control() => ' ', c => c }).take(most).collect::<String>();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let to = folder(data);
+    let place = home.and_then(|home| to.strip_prefix(home).ok().map(|rest| format!("~/{}", rest.display()))).unwrap_or_else(|| to.display().to_string());
+    let mut lines = text(&place, 150) + "\n";
+    let mut all: Vec<_> = all.iter().collect();
+    all.sort_by_key(|plugin| plugin.name.to_lowercase());
+    for (i, plugin) in all.into_iter().take(100).enumerate() {
+        // The page has to tell those without a proper id apart.
+        let id = if plugin.id == "?" { format!("?{i}") } else { plugin.id.clone() };
+        let there = |path: &PathBuf| stamp(path).is_ok_and(|stamp| applied.iter().any(|applied| applied.path == *path && applied.stamp == stamp));
+        let waits = if plugin.on { !plugin.patches.iter().all(there) } else { applied.iter().any(|applied| applied.id == plugin.id) };
+        let note = match &plugin.problem {
+            Some(problem) => format!("Not usable: {problem}"),
+            None if waits => format!("Restart the game to turn it {}", if plugin.on { "on" } else { OFF }),
+            None => plugin.warnings.join(". "),
+        };
+        let about = &plugin.about;
+        let mut parts = vec![id, if plugin.on { "on" } else { OFF }.into(), text(&plugin.name, 40), text(&plugin.by(), 60), text(&note, 160), icon(plugin), text(&about.description, 400), text(&about.license, 60)];
+        for (what, value) in about.contact.iter().filter(|(what, _)| clean(what, 20) == *what && !what.contains('<')).take(8) {
+            // For a link the place is enough.
+            let short = if what == "email" { value } else { value.split_once("://").map_or(value.as_str(), |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(rest)) };
+            parts.extend([what.clone(), text(short, 40), if about::link(what, value).is_some() { "link" } else { "" }.into()]);
+        }
+        lines += &(parts.join("\t") + "\n");
+    }
+    lines
+}
+/// Write a file that the game reads, in one step.
+fn replace(to: &Path, text: &str) -> Result<()> {
+    let part = to.with_extension("part");
+    fs::write(&part, text)?;
+    Ok(fs::rename(part, to)?)
 }
 impl Copies {
-    fn new(data: &Path, (code, game): (u64, &str), save: &Path, applied: Vec<Applied>) -> Result<Self> {
+    fn new(data: &Path, (code, game, droidbridge): (u64, &str, &str), save: &Path, applied: Vec<Applied>) -> Result<Self> {
         let to = save.join(".plugins");
         if to.exists() { fs::remove_dir_all(&to)?; }
         private_dir(&to)?;
-        Ok(Self { data: data.into(), code, game: game.into(), to, applied, known: HashMap::new(), fresh: HashMap::new(), list: String::new() })
+        Ok(Self { data: data.into(), code, game: game.into(), droidbridge: droidbridge.into(), to, applied, known: HashMap::new(), fresh: HashMap::new(), list: String::new(), shown: String::new(), visited: None })
     }
     /// The copy's name. A changed file gets another one, as the game keeps what it has loaded.
-    fn copy(&mut self, id: &str, library: &Path, wait: bool) -> Result<Option<String>> {
+    fn copy(&mut self, id: &str, library: &Path, kind: &str, wait: bool) -> Result<Option<String>> {
         let stamp = stamp(library)?;
         let before = self.known.get(library);
         if let Some((_, name)) = before.filter(|known| known.0 == stamp) { return Ok(Some(name.clone())); }
+        // What is unpacked does not change any more.
+        let wait = wait && !library.starts_with(archive::cache(&self.data));
         if wait && self.fresh.insert(library.into(), stamp) != Some(stamp) { return Ok(before.map(|known| known.1.clone())); }
         let content = fs::read(library)?;
-        let name = format!("{id}-{}.so", &hex(&Sha256::digest(&content))[..16]);
+        let name = format!("{id}-{}.{kind}", &hex(&Sha256::digest(&content))[..16]);
         let (part, to) = (self.to.join("part"), self.to.join(&name));
         if !to.exists() { fs::write(&part, content)?; fs::rename(&part, &to)?; }
         self.known.insert(library.into(), (stamp, name.clone()));
@@ -173,7 +349,12 @@ impl Copies {
     /// Write the list if something is different. Returns how many plugins are on it.
     fn update(&mut self, wait: bool) -> Result<usize> {
         let (mut list, mut count) = (String::new(), 0);
-        let all: Vec<_> = all(&self.data, Some((self.code, &self.game))).into_iter().filter(|plugin| plugin.on).collect();
+        let mut all = all(&self.data, Some((self.code, &self.game, &self.droidbridge)));
+        let (data, applied) = (self.data.clone(), std::mem::take(&mut self.applied));
+        let shown = shown(&data, &all, &applied, &mut |plugin| plugin.about.icon.as_deref().and_then(|icon| self.copy(&plugin.id, icon, "png", wait).ok().flatten()).unwrap_or_default());
+        self.applied = applied;
+        if shown != self.shown { replace(&self.to.join("shown"), &shown)?; self.shown = shown; }
+        all.retain(|plugin| plugin.on);
         for applied in &self.applied {
             count += 1;
             if !all.iter().any(|plugin| plugin.patches.contains(&applied.path)) { list += &format!("!what plugin {} changed in the game's files stays until the next start\n", applied.id); }
@@ -181,24 +362,47 @@ impl Copies {
         let mut loaded = 0;
         for plugin in all {
             let problem = if loaded == MOST { Some(format!("there can be only {MOST}")) } else { plugin.problem.clone() };
-            if let Some(problem) = problem { list += &format!("!plugin {} is not used: {problem}\n", if plain(&plugin.id) { &plugin.id } else { "?" }); continue; }
+            if let Some(problem) = problem { list += &format!("!plugin {} is not used: {problem}\n", plugin.id); continue; }
             // Its library may need the changes.
             let there = |path: &PathBuf| stamp(path).is_ok_and(|stamp| self.applied.iter().any(|applied| applied.path == *path && applied.stamp == stamp));
             if !plugin.patches.iter().all(there) { list += &format!("!plugin {} changes the game's files, so it needs a new start of the game\n", plugin.id); continue; }
             let Some(library) = &plugin.library else { continue; };
-            match self.copy(&plugin.id, library, wait) {
+            match self.copy(&plugin.id, library, "so", wait) {
                 Ok(Some(file)) => { list += &format!("{file}\t{}\n", plugin.name); loaded += 1; }
                 Ok(None) => {}
                 Err(error) => list += &format!("!plugin {} is not used: {error}\n", plugin.id),
             }
         }
         if list != self.list {
-            let part = self.to.join("list.part");
-            fs::write(&part, &list)?;
-            fs::rename(part, self.to.join("list"))?;
+            replace(&self.to.join("list"), &list)?;
             self.list = list;
         }
         Ok(count + loaded)
+    }
+    /// Do what the page in the game asked for since the last time: `on ID`, `off ID`,
+    /// `open ID CONTACT` or `show folder`. Anything in the game can ask, so this does nothing but turn
+    /// installed plugins on and off, and open their folder and the links in their files, not too many at once.
+    fn obey(&mut self, at: &mut u64) -> bool {
+        let Some(text) = said(&self.to.join("want"), at) else { return false; };
+        for line in text.lines() {
+            let Some((what, rest)) = line.split_once(' ') else { continue; };
+            let done = match what {
+                "on" | OFF => switch(&self.data, rest, what == "on").map(|_| ()),
+                "open" | "show" if self.visited.is_some_and(|last| last.elapsed() < Duration::from_secs(1)) => continue,
+                "show" if rest == "folder" => {
+                    self.visited = Some(Instant::now());
+                    open(&folder(&self.data).to_string_lossy())
+                }
+                "open" => {
+                    self.visited = Some(Instant::now());
+                    let (id, what) = rest.split_once(' ').unwrap_or((rest, ""));
+                    visit(&self.data, id, what)
+                }
+                _ => continue,
+            };
+            if let Err(error) = done { eprintln!("{error}"); }
+        }
+        true
     }
 }
 /// What the plugins and patch/plugins.rs said since the last time.
@@ -213,20 +417,30 @@ fn said(file: &Path, at: &mut u64) -> Option<String> {
     Some(String::from_utf8_lossy(&text[..end]).chars().map(|c| if c.is_control() && c != '\n' { '?' } else { c }).collect())
 }
 
+/// For a game without plugins, if the last one left some there.
+pub fn none(save: &Path) -> Result<()> {
+    let old = save.join(".plugins");
+    if old.exists() { fs::remove_dir_all(old)?; }
+    Ok(())
+}
+
 /// Plugins for one game, until this is dropped.
 pub struct Session { stop: Option<Sender<()>>, thread: Option<JoinHandle<bool>> }
 impl Session {
-    pub fn start(data: &Path, game: (u64, &str), save: &Path, applied: Vec<Applied>) -> Result<Self> {
+    pub fn start(data: &Path, game: (u64, &str, &str), save: &Path, applied: Vec<Applied>) -> Result<Self> {
         private_dir(&folder(data))?;
         let mut copies = Copies::new(data, game, save, applied)?;
         let mut used = copies.update(false)? > 0;
         let (stop, stopped) = channel::<()>();
         let thread = std::thread::spawn(move || {
-            let mut at = 0;
-            loop {
-                let ends = stopped.recv_timeout(Duration::from_secs(1)) != Err(RecvTimeoutError::Timeout);
+            let (mut at, mut asked) = (0, 0);
+            for turn in 1.. {
+                // A click in the game should not wait for long. The folder needs no such hurry.
+                let ends = stopped.recv_timeout(Duration::from_millis(200)) != Err(RecvTimeoutError::Timeout);
                 if let Some(text) = said(&copies.to.join("said"), &mut at) { eprint!("{text}"); }
+                let clicked = copies.obey(&mut asked);
                 if ends { break; }
+                if !clicked && turn % 5 != 0 { continue; }
                 match copies.update(true) { Ok(count) => used |= count > 0, Err(error) => eprintln!("The plugins stay as they are: {error}") }
             }
             let _ = fs::remove_dir_all(&copies.to);

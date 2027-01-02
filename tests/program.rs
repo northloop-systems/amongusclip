@@ -133,7 +133,7 @@ fn plugins_are_listed_and_blamed_for_crashes() {
     assert!(home.good(&["--plugins"]).ends_with("plugins:\n  none\n"));
     let plugin = home.data().join("plugins/hello");
     fs::create_dir_all(&plugin).unwrap();
-    fs::write(plugin.join("plugin.txt"), "name=Hello\nversion=1.0\nauthor=Me\napi=1\n").unwrap();
+    fs::write(plugin.join("plugin.json"), r#"{"id": "hello", "version": "1.0", "name": "Hello", "authors": ["Me"], "depends": {"droidbridge": ">=1.0"}}"#).unwrap();
     assert!(home.good(&["--plugins"]).contains("hello (Hello 1.0 by Me): not usable: it has neither a plugin.so nor a .ddbpatch file"));
     fs::write(plugin.join("plugin.so"), b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x03\0\xb7\0").unwrap();
     assert!(home.good(&["--plugins"]).ends_with("hello (Hello 1.0 by Me): on\n"));
@@ -158,7 +158,7 @@ fn plugins_change_the_games_files() {
     let runtime = home.runtime("1.0.0");
     let plugin = home.data().join("plugins/files");
     fs::create_dir_all(&plugin).unwrap();
-    fs::write(plugin.join("plugin.txt"), "api=1\n").unwrap();
+    fs::write(plugin.join("plugin.json"), r#"{"id": "files", "version": "1.0", "depends": {"droidbridge": "1.0.x"}}"#).unwrap();
     let mut patch = zip::ZipWriter::new(fs::File::create(plugin.join("a.ddbpatch")).unwrap());
     patch.start_file("patch", zip::write::SimpleFileOptions::default()).unwrap();
     std::io::Write::write_all(&mut patch, b"version_code=7\nadd 00 base.apk/x\n").unwrap();

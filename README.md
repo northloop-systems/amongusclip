@@ -37,9 +37,9 @@ Updates wait until only one is running, and only one at a time can have voice ch
 
 ## Plugins
 
-Put a plugin's folder into `~/.local/share/amongusclip/plugins`, and it is loaded into the game, even while that runs.
+A plugin is one file, such as `hello.clip`. Put it into `~/.local/share/amongusclip/plugins`, and it is loaded into the game, even while that runs.
 Plugins can hook the game's methods, and change any of its files: Java code, native code, assets and the rest.
-`amongusclip --plugins` lists them. A plugin can do everything that the game can, so only use those from people you trust.
+**Plugins** in the main menu, next to Credits, says all about them and turns them on and off; `amongusclip --help` lists commands for that. A plugin can do everything that the game can, so only use those from people you trust.
 [docs/plugins.md](docs/plugins.md) says how to use and write them, and [examples/hello](examples/hello) is one.
 
 ## Voice chat
@@ -58,11 +58,11 @@ If a game update changes something that voice chat needs, a message says so when
 
 | Place | Contents |
 | --- | --- |
-| `patch` | changes to the running game: keyboard controls, chat keys, interface size, map view, the mod stamp, practice and offline start, what voice chat needs to know, and loading plugins with their hooks |
+| `patch` | changes to the running game: keyboard controls, chat keys, interface size, map view, the mod stamp, practice and offline start, what voice chat needs to know, loading plugins with their hooks, and their page in the main menu |
 | `patches` | changes to the game's files, if there are any |
 | `src/bridge.rs` | how DroidBridge is started for the game: its signer, servers and patch |
 | `src/voice.rs` | the helper process for BetterCrewLink, and its download |
-| `src/plugins.rs` | which plugins the game gets, their file patches, and its copies of them |
+| `src/plugins.rs` | which plugins the game gets, what they need, their file patches, and its copies of them |
 | `src/profile.rs` | profiles, and who may change the files they share |
 | `src/google.rs` | the optional, unofficial Google sign-in |
 | `src/game.rs`, `src/runtime.rs`, `src/update.rs` | downloads and updates of the game, DroidBridge and this program |
@@ -89,3 +89,6 @@ that key only, so keep a backup of it.
 [MIT](LICENSE). The program contains [other people's libraries](THIRD_PARTY.md) under
 their own licenses; after changing them, run `UPDATE_LICENSES=1 cargo test licenses`.
 None of this covers Among Us, which belongs to Innersloth.
+
+This mod is not affiliated with Among Us or Innersloth LLC, and the content contained therein is not endorsed or otherwise
+sponsored by Innersloth LLC. Portions of the materials contained herein are property of Innersloth LLC. © Innersloth LLC.

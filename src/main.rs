@@ -93,7 +93,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options> {
                 std::process::exit(0);
             }
             // These do not wait for a game that runs.
-            "--plugins" => { let data = data_dir()?; plugins::print(&data, game::installed(&data).first().map(|game| (game.code, game.name.as_str())))?; std::process::exit(0); }
+            "--plugins" => { let data = data_dir()?; let droidbridge = runtime::installed(&data).into_iter().next().map_or(String::new(), |runtime| runtime.version); plugins::print(&data, game::installed(&data).first().map(|game| (game.code, game.name.as_str(), droidbridge.as_str())))?; std::process::exit(0); }
             "--plugin-on" | "--plugin-off" => { plugins::turn(&data_dir()?, &value()?, arg == "--plugin-on")?; std::process::exit(0); }
             "--licenses" => { licenses::print(); std::process::exit(0); }
             "--help" | "-h" => { println!("{HELP}"); std::process::exit(0); }
@@ -141,7 +141,7 @@ fn start() -> Result<()> {
     // Updates delete what they replace.
     let look = options.look && alone;
     if options.uninstall {
-        for name in ["games", "runtime", "programs", "voice"] { if data.join(name).exists() { fs::remove_dir_all(data.join(name))?; } }
+        for name in ["games", "runtime", "programs", "voice", "plugin-files"] { if data.join(name).exists() { fs::remove_dir_all(data.join(name))?; } }
         menu::remove(&data, None)?;
         for name in ["download.part", "download.name", "icon.png", "patch.so", "sign-in"] { if data.join(name).exists() { fs::remove_file(data.join(name))?; } }
         println!("Removed. Your saves are still in {}", data.display());
@@ -190,7 +190,7 @@ fn start() -> Result<()> {
         let older = runtime::installed(&data).into_iter().map(|r| r.dir).find(|dir| *dir != runtime);
         let _ = fs::remove_file(&last);
         let save = session.save()?;
-        let plugins = if options.plugins { plugins::Session::start(&data, (ready.code, &ready.name), &save, std::mem::take(&mut ready.applied)).inspect_err(|error| eprintln!("There are no plugins this time: {error}")).ok() } else { None };
+        let plugins = if options.plugins { plugins::Session::start(&data, (ready.code, &ready.name, &runtime::named(&runtime)), &save, std::mem::take(&mut ready.applied)).inspect_err(|error| eprintln!("There are no plugins this time: {error}")).ok() } else { plugins::none(&save)?; None };
         let end = session.play(&save);
         let plugins = plugins.is_some_and(plugins::Session::end);
         // The next game replaces the last log, but not that of a crash.

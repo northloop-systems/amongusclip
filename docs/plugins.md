@@ -16,18 +16,16 @@ own notice that it is modified always shows.
 
 ## Using plugins
 
-Each plugin is a folder in `~/.local/share/amongusclip/plugins`:
-
-```
-plugins/hello/plugin.txt
-plugins/hello/plugin.so
-plugins/hello/files.ddbpatch
-```
-
-Put it there, and it is on. This also works while the game runs: a new plugin
+Each plugin is one file, such as `hello.clip`. Put it into `~/.local/share/amongusclip/plugins`, and it is on. This also works while the game runs: a new plugin
 starts within a few seconds, a changed one is loaded again, and a removed one
-stops. Only one with a file patch needs a new start of the game, which then takes
+stops. One that is off stays off when you replace its file with a newer one. Only one with a file patch needs a new start of the game, which then takes
 about a minute longer once, to prepare the changed copy.
+
+In the game's main menu, **Plugins** next to Credits lists them all, with a switch for each. It
+says why one cannot be used, or that it needs a new start of the game. Click one for all about it, with
+its links. It also opens the folder with them. Every profile uses the same plugins, so a switch counts for all of them.
+
+There are commands too, which take the plugin's id:
 
 | Command | |
 | --- | --- |
@@ -40,20 +38,90 @@ What plugins say is in the terminal, and in `last.log` after the game.
 
 ## Writing one
 
-`plugin.txt` says what it is. Only `api` is needed:
+A `.clip` file is a zip file with another name. In it are `plugin.json`, a `plugin.so` or any number of
+`.ddbpatch` files or both, and the icon if there is one, not in a folder of their own:
 
-```
-name=Hello
-version=1.0
-author=You
-api=1
-game=2026.12.1
+```sh
+zip hello.clip plugin.json plugin.so icon.png
 ```
 
-`game` lists the versions of Among Us that it works with, with commas between
-them. Without it, the plugin is loaded into every version.
+While you write one, a folder in `plugins` with the same files in it works too, without packing it each time.
 
-Next to it is a `plugin.so`, or any number of `.ddbpatch` files, or both.
+### plugin.json
+
+It says what it is, much like the [`fabric.mod.json`](https://wiki.fabricmc.net/documentation:fabric_mod_json_spec)
+of Fabric's mods for Minecraft. Only `id` and `version` are needed:
+
+```json
+{
+    "id": "hello",
+    "version": "1.0",
+    "name": "Hello",
+    "description": "Says hello in the main menu.",
+    "authors": ["You", { "name": "A friend" }],
+    "contact": {
+        "homepage": "https://example.com",
+        "sources": "https://github.com/you/hello",
+        "issues": "https://github.com/you/hello/issues",
+        "email": "you@example.com",
+        "discord": "https://discord.gg/hello"
+    },
+    "license": "MIT",
+    "icon": "icon.png",
+    "depends": {
+        "amongus": ["2026.11.x", ">=2026.12.1"],
+        "amongusclip": ">=0.5.13",
+        "droidbridge": "~0.4.7",
+        "another-plugin": ">=2.1"
+    },
+    "breaks": { "goodbye": "<1.5" }
+}
+```
+
+| Field | |
+| --- | --- |
+| `id` | what commands and other plugins call it: a-z, 0-9, `-` and `_`, with a letter first and at most 64 |
+| `version` | any text, but only numbers such as `1.2.3` can be compared |
+| `name`, `description` | for people. The name should have only English letters, as it is in the log too |
+| `authors` | names, or objects with a `name` |
+| `contact` | `email`, `homepage`, `irc`, `issues`, `sources`, and anything else. The player can open addresses with `https://`, `http://`, `irc://` and `ircs://`, and the email; the rest is only shown. At most 8 show |
+| `license` | such as `MIT`, or a list |
+| `icon` | a PNG file in the plugin, at most 1024 by 1024 dots and 512 KB. Square is best. Or several by their size, of which the largest is used: `{ "16": "small.png", "128": "large.png" }` |
+| `api` | the version of the plugin interface. It is 1, also if you leave this out |
+
+A mistake in something that only people read does not stop the plugin; the page for plugins says what is wrong.
+
+### Other plugins and versions
+
+Each of these is an object of ids with the versions that it is about. `amongus`, `amongusclip` and
+`droidbridge` are for those, and everything else is a plugin.
+
+| Field | If it is not as it says |
+| --- | --- |
+| `depends` | the plugin is not loaded. What it depends on is loaded first |
+| `recommends` | the player sees that it works better with this |
+| `suggests` | nothing. It is only for people who read the file |
+
+| Field | If such a version is there |
+| --- | --- |
+| `breaks` | the plugin is not loaded |
+| `conflicts` | the player sees that there may be problems |
+
+Plugins that are off or cannot be used do not count as there. Versions are as in Fabric:
+
+| Rule | Fits |
+| --- | --- |
+| `*` | every version |
+| `1.2.3` or `=1.2.3` | only this one |
+| `>=1.2.3`, `>1.2.3`, `<=1.2.3`, `<1.2.3` | this one or newer, newer, this one or older, older |
+| `1.2.x` | every 1.2 |
+| `~1.2.3` | 1.2.3 or newer, but older than 1.3 |
+| `^1.2.3` | 1.2.3 or newer, but older than 2 |
+| `>=1.2 <1.5` | both, with a space between them |
+| `["1.2.3", ">=1.5"]` | one of the list is enough |
+
+AmongUsClip before 0.5.13 knows only folders with a `plugin.txt`, which has lines such as `name=Hello`, `api=1` and
+`game=2026.12.1, 2026.12.2`. Those still work.
 
 ### File patches
 
@@ -68,7 +136,7 @@ droidbridge diff ~/.local/share/amongusclip/games/7794 work files.ddbpatch
 
 It holds only the differences, so it can be shared without the game. A plugin's
 patches are applied in the order of their names, and plugins in the order of
-their folders' names. Two that change the same file only work together if the
+their ids, but after what they depend on. Two that change the same file only work together if the
 second was made for that file as the first leaves it; otherwise the second plugin is not used.
 
 AmongUsClip starts the game's engine directly and does little through the game's
@@ -98,7 +166,7 @@ Only the first one is needed. All of them are called on the game's main thread, 
 | `int clip_plugin_key(int code, int meta, int typing)` | when a key goes down, with Android's key code and meta state. `typing` is 1 in a text box. Return 1 to hide the key from the game and from the plugins after this one |
 | `void clip_plugin_stop(void)` | when the plugin is turned off or replaced. Undo what you changed in the game; hooks are removed for you |
 
-Plugins are started and called in the order of their folders' names. The code of
+Plugins are started in the order of their ids, but after what they depend on. The code of
 one that stopped stays in memory, so a new one starts with fresh variables.
 
 ### What a plugin can call
