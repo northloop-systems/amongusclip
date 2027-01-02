@@ -317,7 +317,7 @@ struct Copies {
 }
 /// What the page in the game shows: the folder, and then a line for each plugin with its id, `on`
 /// or `off`, its name, its version and authors, what to know about it, the file with its icon,
-/// its description and its license. Then come the names of its contacts, each with what to show
+/// its description, its license and who needs it. Then come the names of its contacts, each with what to show
 /// and whether that is a link.
 fn shown(data: &Path, all: &[Plugin], applied: &[Applied], icon: &mut dyn FnMut(&Plugin) -> String) -> String {
     // The page would take some signs for markup. The game can show other languages.
@@ -339,7 +339,7 @@ fn shown(data: &Path, all: &[Plugin], applied: &[Applied], icon: &mut dyn FnMut(
             None => plugin.warnings.join(". "),
         };
         let about = &plugin.about;
-        let mut parts = vec![id, if plugin.on { "on" } else { OFF }.into(), text(&plugin.name, 40), text(&plugin.by(), 60), text(&note, 160), icon(plugin), text(&about.description, 400), text(&about.license, 60)];
+        let mut parts = vec![id, if plugin.on { "on" } else { OFF }.into(), text(&plugin.name, 40), text(&plugin.by(), 60), text(&note, 160), icon(plugin), text(&about.description, 400), text(&about.license, 60), match about.environment.as_str() { "client" => "Only you need it", "host" => "Only the host needs it", "everyone" => "Everyone in the lobby needs it", _ => "" }.into()];
         for (what, value) in about.contact.iter().filter(|(what, _)| clean(what, 20) == *what && !what.contains('<')).take(8) {
             // For a link the place is enough.
             let short = if what == "email" { value } else { value.split_once("://").map_or(value.as_str(), |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(rest)) };

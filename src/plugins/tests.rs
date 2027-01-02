@@ -215,7 +215,7 @@ fn the_page_in_the_game_shows_all_and_can_switch_them() {
     let mut copies = Copies::new(&data, (7, "2026.1.7", "0.4.7"), &save, Vec::new()).unwrap();
     copies.update(false).unwrap();
     let shown = || fs::read_to_string(save.join(".plugins/shown")).unwrap().lines().skip(1).map(String::from).collect::<Vec<_>>();
-    assert_eq!(shown(), ["a\ton\t(b)First\t2 by Me\t\t\t\t", "b\ton\tb\t1.0\tNot usable: it is for version 2 of the plugin interface, and this AmongUsClip has 1\t\t\t", "c\ton\tc\t1.0\tRestart the game to turn it on\t\t\t"]);
+    assert_eq!(shown(), ["a\ton\t(b)First\t2 by Me\t\t\t\t\t", "b\ton\tb\t1.0\tNot usable: it is for version 2 of the plugin interface, and this AmongUsClip has 1\t\t\t\t", "c\ton\tc\t1.0\tRestart the game to turn it on\t\t\t\t"]);
 
     let (want, mut at) = (save.join(".plugins/want"), 0);
     assert!(!copies.obey(&mut at));
@@ -229,7 +229,7 @@ fn the_page_in_the_game_shows_all_and_can_switch_them() {
     copies.update(true).unwrap();
     assert!(shown()[0].starts_with("a\ton\t"));
     // Nothing of it was in this game, so there is nothing to wait for.
-    assert_eq!(shown()[2], "c\toff\tc\t1.0\t\t\t\t");
+    assert_eq!(shown()[2], "c\toff\tc\t1.0\t\t\t\t\t");
     assert!(copies.list.contains("First"));
     none(&save).unwrap();
     assert!(!save.join(".plugins").exists());
@@ -268,7 +268,7 @@ fn a_plugin_has_to_say_its_id_and_version() {
 fn a_plugin_can_describe_itself() {
     let data = Folder::new("plugin-describe");
     let save = data.join("save");
-    plugin(&data, "a", r#"{"version": "2", "name": "Ä", "description": "For <b>you</b>,\nand für me", "authors": ["Me", {"name": "You", "contact": {}}], "license": ["MIT", "Apache-2.0"], "icon": "pictures/icon.png",
+    plugin(&data, "a", r#"{"version": "2", "name": "Ä", "description": "For <b>you</b>,\nand für me", "authors": ["Me", {"name": "You", "contact": {}}], "license": ["MIT", "Apache-2.0"], "environment": "host", "icon": "pictures/icon.png",
         "contact": {"discord": "someone", "issues": "https://github.com/me/a/issues", "email": "me@example.com", "homepage": "https://example.com/a?b"}}"#, &code(""));
     fs::create_dir(folder(&data).join("a/pictures")).unwrap();
     fs::write(folder(&data).join("a/pictures/icon.png"), png(128)).unwrap();
@@ -279,14 +279,14 @@ fn a_plugin_can_describe_itself() {
     // The name is in the log too, which has no such letters.
     assert_eq!(parts[..5], ["a", "on", "a", "2 by Me, You", ""]);
     assert_eq!(fs::read(save.join(".plugins").join(parts[5])).unwrap(), png(128));
-    assert_eq!(parts[6..], ["For (b)you(/b), and für me", "MIT, Apache-2.0", "homepage", "example.com", "link", "issues", "github.com", "link", "email", "me@example.com", "link", "discord", "someone", ""]);
+    assert_eq!(parts[6..], ["For (b)you(/b), and für me", "MIT, Apache-2.0", "Only the host needs it", "homepage", "example.com", "link", "issues", "github.com", "link", "email", "me@example.com", "link", "discord", "someone", ""]);
 
     // Mistakes in these do not stop it.
     fs::write(data.join("secret.png"), png(1)).unwrap();
     fs::write(folder(&data).join("a/large.png"), png(5000)).unwrap();
     for (json, why) in [
         (r#""icon": "no.png""#, "its icon no.png is not there"), (r#""icon": "plugin.so""#, "its icon cannot be read"), (r#""icon": {"16": "no.png", "64": "large.png"}"#, "its icon is larger than 1024 by 1024 dots or 512 KB"),
-        (r#""icon": "../../secret.png""#, "its icon is not in its folder"), (r#""contact": {"homepage": "file:///x"}"#, "its contact \"homepage\" is not a proper link"), (r#""description": 5"#, "its \"description\" is not a text"),
+        (r#""icon": "../../secret.png""#, "its icon is not in its folder"), (r#""contact": {"homepage": "file:///x"}"#, "its contact \"homepage\" is not a proper link"), (r#""description": 5"#, "its \"description\" is not a text"), (r#""environment": "server""#, "its \"environment\" is not client, host or everyone"),
     ] { plugin(&data, "a", &format!("{{{json}}}"), &code("")); let found = all(&data, GAME).remove(0); assert_eq!((found.problem, found.warnings), (None, vec![why.to_string()])); }
 }
 

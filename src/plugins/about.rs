@@ -19,6 +19,8 @@ pub struct Rule { pub kind: Kind, pub id: String, pub versions: Value }
 #[derive(Debug, Default, PartialEq)]
 pub struct About {
     pub id: String, pub version: String, pub name: String, pub description: String, pub authors: Vec<String>, pub license: String,
+    /// Who has to have it: `client`, `host` or `everyone`. Empty if it does not say.
+    pub environment: String,
     /// What it is, and the address or text.
     pub contact: Vec<(String, String)>,
     pub icon: Option<PathBuf>, pub rules: Vec<Rule>, pub api: u64,
@@ -60,6 +62,8 @@ pub fn read(dir: &Path) -> Checked<About> {
         }
         _ => wrong.push("its \"contact\" has to be in { }".into()),
     }
+    let environment = json["environment"].as_str().unwrap_or_default();
+    if ["client", "host", "everyone"].contains(&environment) { about.environment = environment.into(); } else if !json["environment"].is_null() { wrong.push("its \"environment\" is not client, host or everyone".into()); }
     match icon(dir, &json["icon"]) { Ok(icon) => about.icon = icon, Err(why) => wrong.push(why) }
     about.mistakes = wrong;
     Ok(about)

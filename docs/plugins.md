@@ -70,6 +70,7 @@ of Fabric's mods for Minecraft. Only `id` and `version` are needed:
     },
     "license": "MIT",
     "icon": "icon.png",
+    "environment": "client",
     "depends": {
         "amongus": ["2026.11.x", ">=2026.12.1"],
         "amongusclip": ">=0.5.13",
@@ -89,6 +90,7 @@ of Fabric's mods for Minecraft. Only `id` and `version` are needed:
 | `contact` | `email`, `homepage`, `irc`, `issues`, `sources`, and anything else. The player can open addresses with `https://`, `http://`, `irc://` and `ircs://`, and the email; the rest is only shown. At most 8 show |
 | `license` | such as `MIT`, or a list |
 | `icon` | a PNG file in the plugin, at most 1024 by 1024 dots and 512 KB. Square is best. Or several by their size, of which the largest is used: `{ "16": "small.png", "128": "large.png" }` |
+| `environment` | who has to have it: `client` for only the player who wants it, `host` for the host of a lobby, or `everyone` in it. The player sees this. It changes nothing else |
 | `api` | the version of the plugin interface. It is 1, also if you leave this out |
 
 A mistake in something that only people read does not stop the plugin; the page for plugins says what is wrong.

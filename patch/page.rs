@@ -346,12 +346,12 @@ unsafe fn toggle(row: usize) {
     if plugins::want(&[if on { b"off " } else { b"on " }, long(&id)]).is_some() { WISH = Some(Wish { id, on: !on, left: 180 }); }
 }
 /// A plugin, as src/plugins.rs describes it in a line.
-struct Item<'a> { id: &'a [u8], on: bool, name: &'a [u8], by: &'a [u8], note: &'a [u8], icon: &'a [u8], description: &'a [u8], license: &'a [u8], contacts: [[&'a [u8]; 3]; LINKS], contact_count: usize }
+struct Item<'a> { id: &'a [u8], on: bool, name: &'a [u8], by: &'a [u8], note: &'a [u8], icon: &'a [u8], description: &'a [u8], license: &'a [u8], who: &'a [u8], contacts: [[&'a [u8]; 3]; LINKS], contact_count: usize }
 impl<'a> Item<'a> {
     fn new(line: &'a [u8]) -> Self {
         let mut parts = line.split(|b| *b == b'\t');
         let mut part = || parts.next().unwrap_or_default();
-        let mut item = Self { id: part(), on: part() == b"on", name: part(), by: part(), note: part(), icon: part(), description: part(), license: part(), contacts: [[&[]; 3]; LINKS], contact_count: 0 };
+        let mut item = Self { id: part(), on: part() == b"on", name: part(), by: part(), note: part(), icon: part(), description: part(), license: part(), who: part(), contacts: [[&[]; 3]; LINKS], contact_count: 0 };
         for to in &mut item.contacts { *to = [part(), part(), part()]; if !to[0].is_empty() { item.contact_count += 1; } }
         item
     }
@@ -498,7 +498,7 @@ unsafe fn details(item: &Item, room: Room) -> Option<()> {
     let space = ICON_WIDE + 0.15;
     room.lay(head, [ABOUT_AT + space / 2.0, UPPER], [ABOUT_WIDE - space, 1.0], 3.4, LEFT)?;
     shrink(head, 1.6, 3.4)?;
-    write(head, &[item.name, b"\n<size=55%><color=#A9D3CB>", item.by, if item.license.is_empty() { b"" } else { b"\nLicense: " }, item.license, b"</color></size>"])?;
+    write(head, &[item.name, b"\n<size=55%><color=#A9D3CB>", item.by, if item.license.is_empty() { b"" } else { b"\nLicense: " }, item.license, if item.who.is_empty() { b"" } else { b"\n" }, item.who, b"</color></size>"])?;
     // Links are at the bottom of it.
     let count = item.contact_count;
     let across = if count <= 6 { 3 } else { 4 };
